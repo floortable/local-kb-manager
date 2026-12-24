@@ -17,6 +17,39 @@ curl http://127.0.0.1:8080/readyz
 
 スタンドアロン版Composeを利用する場合は、上記の `docker compose` を `docker-compose` に置き換えます。
 
+## プロキシが必要なUbuntu
+
+最初に `docker pull python:3.13-slim` を試し、ベースイメージを取得できるか確認します。UbuntuのシェルやComposeの `.env` にプロキシを設定していても、Dockerデーモンは別プロセスです。通常のrootful Docker Engineでは、管理者が既存の `/etc/docker/daemon.json` に次の設定をマージします。接続先は環境に合う値に置き換えてください。
+
+```json
+{
+  "proxies": {
+    "http-proxy": "http://proxy.example.org:3128",
+    "https-proxy": "http://proxy.example.org:3128",
+    "no-proxy": "localhost,127.0.0.1,::1"
+  }
+}
+```
+
+内部レジストリへ直接接続する場合は、そのホストを `no-proxy` に追加します。設定を適用するためのDocker再起動は、同居するコンテナへの影響を確認してから実施してください。Rootless Dockerやsystemd環境変数を使用する場合は [Dockerデーモンのプロキシ設定](https://docs.docker.com/engine/daemon/proxy/) を参照してください。
+
+```sh
+sudo systemctl restart docker
+docker pull python:3.13-slim
+docker compose up -d --build
+curl --noproxy '*' http://127.0.0.1:8080/readyz
+```
+
+組織のレジストリに互換ベースイメージがある場合は、`.env` で取得先を指定できます。Python 3.13とFTS5（`unicode61`・`trigram`）が利用でき、UbuntuホストのCPUアーキテクチャに対応するイメージを使ってください。
+
+```dotenv
+VKI_BASE_IMAGE=registry.example.org/library/python:3.13-slim
+```
+
+この場合は指定したベースイメージを `docker pull` で確認します。社内TLS検査や内部レジストリで証明書エラーが出る場合は、管理者から配布されたCAをDockerホストの信頼ストアに追加してください。[DockerのCA設定](https://docs.docker.com/engine/network/ca-certs/)
+
+`docker pull` が成功して `docker compose build` だけが失敗する場合は、`docker buildx ls` で使用中のビルダーを確認します。別コンテナや別ホストで動くビルダーには、そちらのプロキシ・CA設定も必要です。このアプリはビルド時のパッケージダウンロードを行わず、起動後もローカルファイルとSQLiteで動作します。
+
 入力ディレクトリは `VKI_INCOMING_DIR`（既定 `./data/incoming`）、DBディレクトリは `VKI_DATABASE_DIR` で指定します。ホスト側の入力直下にある `*.json` を起動時と定期走査で検出します。走査間隔は `VKI_SCAN_SECONDS`（既定300秒）です。上書きの中間版をすべて残すには、版ごとに別のファイルを配置してください。
 
 `VKI_DISPLAY_TZ` は更新日時・添付表示日時の解釈用のIANAタイムゾーンです。既定では原値を保持し、そのUTC値は空欄になります。設定は初回取り込み前に決定してください。後から設定を変えても取り込み済みデータは自動変換されません。

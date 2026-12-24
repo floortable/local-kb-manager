@@ -1,5 +1,8 @@
 x-app: &app
-  build: .
+  build:
+    context: .
+    args:
+      VKI_BASE_IMAGE: "${VKI_BASE_IMAGE:-python:3.13-slim}"
   image: vki-local
   user: "${VKI_UID:-1000}:${VKI_GID:-1000}"
   environment:
