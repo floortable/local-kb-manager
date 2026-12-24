@@ -99,11 +99,12 @@ class HealthHandler(BaseHTTPRequestHandler):
         content_type = "application/json"
         attachment = None
         article_path = re.fullmatch(r"/api/v1/articles/([0-9]{1,32})", path)
-        if path in {"/", "/app.js", "/app.css"}:
+        if path in {"/", "/app.js", "/app.css", "/owl.png"}:
             filename, content_type = {
                 "/": ("index.html", "text/html; charset=utf-8"),
                 "/app.js": ("app.js", "text/javascript; charset=utf-8"),
                 "/app.css": ("app.css", "text/css; charset=utf-8"),
+                "/owl.png": ("owl.png", "image/png"),
             }[path]
             code, body = 200, (STATIC / filename).read_bytes()
         elif path in {"/api/v1/extension", extension.DOWNLOAD, "/extension-icons.mjs"}:

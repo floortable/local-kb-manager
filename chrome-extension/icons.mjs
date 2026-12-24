@@ -11,7 +11,7 @@ export const states = {
 };
 
 export function drawIcon(state, size) {
-  const {mark, color} = states[state] || states.error;
+  const {mark, color} = state === "brand" ? states.inactive : (states[state] || states.error);
   const canvas = new OffscreenCanvas(size, size);
   const ctx = canvas.getContext("2d");
   ctx.scale(size / 32, size / 32);

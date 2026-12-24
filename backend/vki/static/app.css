@@ -16,10 +16,7 @@ body { margin: 0; }
 header { background: #14233d; color: #fff; }
 .header { display: flex; align-items: center; min-height: 4rem; }
 .brand { display: inline-flex; align-items: center; gap: .7rem; color: #fff; font-size: 1.13rem; font-weight: 720; letter-spacing: -.025em; text-decoration: none; }
-.brand-mark { position: relative; width: 1.85rem; height: 1.85rem; border-radius: .48rem; background: #6386e0; }
-.brand-mark::before, .brand-mark::after { position: absolute; left: .51rem; width: .85rem; height: .35rem; background: white; border-radius: .15rem; content: ""; }
-.brand-mark::before { top: .48rem; }
-.brand-mark::after { top: .98rem; width: .6rem; }
+.brand-mark { display: block; width: 2.25rem; height: 2.25rem; }
 main.shell { padding-block: 1.5rem 3rem; }
 h1, h2, h3 { line-height: 1.3; }
 a { color: var(--accent); text-underline-offset: .16em; }
