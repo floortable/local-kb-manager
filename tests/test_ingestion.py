@@ -9,7 +9,8 @@ from unittest.mock import patch
 
 from vki.importer import archive_file, scan
 from vki.normalize import canonical, digest
-from vki.queue import prune_imported
+from vki.queue import enqueue, prune_imported
+from vki.related import queue_related, related_numbers
 from vki.search import search
 from vki.sources import recent_sources, record_notice, save_nickname
 from vki.views import article, inventory, overview, registration_activity, update_activity
@@ -29,6 +30,52 @@ class ImportTest(unittest.TestCase):
 
     def count(self, table):
         return self.db.execute("SELECT count(*) FROM " + table).fetchone()[0]
+
+    def test_related_numbers_require_explicit_labels_or_same_host_links(self):
+        body = """
+KB123とKB #456を参照。Article Number: 789
+関連KB: 234、567
+https://example.org/article?articleId=345
+https://example.org/articles/678).
+https://example.org/kb/901?articleNumber=902
+https://example.net/kb/903
+https://example.net/docs/KB904
+2026 and CVE-2026-1234 and KB 3.14 and XKB905 and KB #999
+"""
+        self.assertEqual(related_numbers(body, "https://example.org/kb/999", "999"),
+                         ["123", "234", "345", "456", "567", "678", "789"])
+
+    def test_related_discovery_shares_queue_and_pruning_with_chrome(self):
+        for migration in ("004", "010"):
+            self.db.executescript((ROOT / f"backend/vki/{migration}.sql").read_text())
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            queue = root / "pending-kb.txt"
+            self.assertEqual(enqueue(self.db, queue, "201"), "queued")
+
+            def write_article(number, body):
+                record = {"articleNumber": number, "title": "Example", "products": [],
+                          "url": f"https://example.org/kb/{number}", "body": body,
+                          "status": "ok", "parsed": True}
+                (root / f"{number}.json").write_text(json.dumps(record))
+
+            write_article("101", "KB 101, KB 102, KB 201, KB 202")
+            write_article("102", "See KB 202")
+            scan(self.db, root, None)
+            queue_related(self.db, queue)
+            queue_related(self.db, queue)
+            self.assertEqual(queue.read_text(), "201\n202\n")
+            results = self.db.execute(
+                "SELECT article_number, queue_result FROM related_kb_references"
+            )
+            self.assertCountEqual(map(tuple, results), [
+                ("102", "imported"), ("201", "pending"), ("202", "queued"), ("202", "pending"),
+            ])
+            write_article("202", "Follow up in KB 203")
+            scan(self.db, root, None)
+            prune_imported(self.db, queue)
+            queue_related(self.db, queue)
+            self.assertEqual(queue.read_text(), "201\n203\n")
 
     def test_registration_activity_counts_articles_on_first_seen_day(self):
         with tempfile.TemporaryDirectory() as directory:

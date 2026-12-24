@@ -21,12 +21,13 @@ from .analysis_json import AnalysisJSONError, parse_analysis_json
 from .analysis_schema import AnalysisError
 from .importer import now, scan
 from .queue import enqueue, prune_imported, queue_status
+from .related import queue_related
 from .search import search
 from .sources import origin_metadata, recent_sources, record_notice, save_nickname
 from .views import article, inventory, overview
 
 DB = Path(os.environ.get("VKI_DB", "data/database/vki.sqlite3"))
-SCHEMA = 9
+SCHEMA = 10
 STATIC = Path(__file__).with_name("static")
 ANALYSIS_ROUTE = re.compile(r"/api/v1/articles/([0-9]{1,32})/(analysis-kit|analysis(?:/review)?)")
 CATEGORY_ROUTE = "/api/v1/analysis/categories"
@@ -314,7 +315,10 @@ def main():
         while True:
             try:
                 scan(db, args.incoming, zone, archive=args.archive)
-                prune_imported(db, DB.with_name("pending-kb.txt"), zone)
+                queue_path = DB.with_name("pending-kb.txt")
+                prune_imported(db, queue_path, zone)
+                if os.environ.get("VKI_QUEUE_RELATED_KBS") == "1":
+                    queue_related(db, queue_path)
             except (OSError, sqlite3.OperationalError):
                 if args.command == "scan":
                     raise

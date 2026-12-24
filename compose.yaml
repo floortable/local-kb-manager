@@ -5,7 +5,7 @@ x-app: &app
       VKI_BASE_IMAGE: "${VKI_BASE_IMAGE:-python:3.13-slim}"
   image: vki-local
   user: "${VKI_UID:-1000}:${VKI_GID:-1000}"
-  environment:
+  environment: &importer-environment
     VKI_DB: /data/database/vki.sqlite3
     VKI_SCAN_SECONDS: "${VKI_SCAN_SECONDS:-300}"
     VKI_DISPLAY_TZ: "${VKI_DISPLAY_TZ:-}"
@@ -18,6 +18,9 @@ services:
     command: migrate
   kb-importer:
     <<: *app
+    environment:
+      <<: *importer-environment
+      VKI_QUEUE_RELATED_KBS: "${VKI_QUEUE_RELATED_KBS:-${VKI_SHARED_QUEUE_TOKEN:+1}}"
     command: watch
     depends_on:
       migrate:
