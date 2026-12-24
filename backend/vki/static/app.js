@@ -61,13 +61,13 @@ async function api(path, signal) {
 async function overviewScreen(root, params) {
   root.append(element("h1", "KB検索"));
   const home = element("div");
-  const search = searchScreen(root, params, home);
+  const overview = api("overview");
+  const search = searchScreen(root, params, home, overview);
   root.append(home);
-  await Promise.all([search, homeContents(home)]);
+  await Promise.all([search, overview.then(data => homeContents(home, data))]);
 }
 
-async function homeContents(root) {
-  const {metrics, recent, products, import_issues: issues, sources} = await api("overview");
+function homeContents(root, {metrics, recent, products, import_issues: issues, sources}) {
   const grid = element("div", null, "grid");
   for (const [key, label] of Object.entries({
     articles: "登録KB", chrome_pending: "Chromeの取得候補", versions: "保存済みの版", changes: "内容変更",
@@ -357,9 +357,10 @@ function field(form, name, text, params, options) {
   control.value = params.get(name) || (name === "mode" ? "auto" : "");
   label.append(control);
   form.append(label);
+  return control;
 }
 
-async function searchScreen(root, params, home) {
+async function searchScreen(root, params, home, overview) {
   const form = element("form", null, "panel kb-search");
   form.setAttribute("role", "search");
   const primary = element("div", null, "search-primary");
@@ -374,7 +375,20 @@ async function searchScreen(root, params, home) {
   const summary = element("summary", "詳細条件");
   const filters = element("div", null, "search-filter-fields");
   field(filters, "mode", "検索方式", params, {auto: "自動", kb_id: "KB番号", fulltext: "全文", substring: "部分一致"});
-  field(filters, "product", "製品名", params);
+  const product = field(filters, "product", "製品名", params);
+  product.placeholder = "入力して候補を選択";
+  product.autocomplete = "off";
+  product.setAttribute("list", "product-suggestions");
+  const suggestions = element("datalist");
+  suggestions.id = "product-suggestions";
+  filters.append(suggestions);
+  void overview.then(({products}) => {
+    for (const item of products) {
+      const option = element("option");
+      option.value = item.name;
+      suggestions.append(option);
+    }
+  }).catch(() => {});
   field(filters, "filename", "添付ファイル名", params);
   field(filters, "attachment_state", "添付状態", params, {"": "すべて", ...states});
   field(filters, "limit", "1ページの表示件数", params, {25: "25件", 50: "50件", 100: "100件"});

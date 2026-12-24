@@ -88,6 +88,8 @@ PYTHONPATH=backend python3 -m unittest discover -s tests -v
 
 各検索結果にはKB番号、タイトル、概要の抜粋を表示します。本文が一致した場合は、一致語を強調した前後の文章も表示します。添付情報と更新・取得日時は記事詳細で確認できます。
 
+製品名には、登録済みの製品名が入力候補として表示されます。完全な製品名を指定するとその製品に絞り込みます。入力途中など完全一致する製品がなければ、入力した文字を含む製品を検索します。
+
 ```sh
 curl -G http://127.0.0.1:8080/api/v1/search --data-urlencode 'q=KB 123'
 curl -G http://127.0.0.1:8080/api/v1/search --data-urlencode 'q=/var/log' --data-urlencode 'mode=substring'

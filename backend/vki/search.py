@@ -82,8 +82,14 @@ def search(db, q="", mode="auto", product="", fetched_from="", fetched_to="",
         else:
             where.append("(instr(lower(v.title), lower(?)) OR instr(lower(v.body_text), lower(?)))")
             args.extend((q, q))
-    if product:
-        where.append("EXISTS (SELECT 1 FROM article_products p WHERE p.version_id=v.id AND p.product_name=?)")
+    if product := product.strip():
+        exact_product = db.execute("""
+            SELECT 1 FROM article_products p JOIN articles a ON a.current_version_id=p.version_id
+            WHERE p.product_name=? AND p.origin='official' LIMIT 1
+        """, (product,)).fetchone()
+        comparison = "p.product_name=?" if exact_product else "instr(lower(p.product_name), lower(?)) > 0"
+        where.append("EXISTS (SELECT 1 FROM article_products p WHERE p.version_id=v.id "
+                     f"AND p.origin='official' AND {comparison})")
         args.append(product)
     if attachment_state:
         if attachment_state not in {"confirmed", "unreported", "partial"}:
