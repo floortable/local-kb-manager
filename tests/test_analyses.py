@@ -1,0 +1,127 @@
+import json
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+from vki.analyses import (
+    MissingAnalysisTarget, ReviewConflict, analysis_package, analysis_result,
+    manage_category, review_field, submit_analysis,
+)
+from vki.analysis_schema import AnalysisError
+from vki.importer import scan
+
+
+class AnalysisTest(unittest.TestCase):
+    def setUp(self):
+        self.db = sqlite3.connect(":memory:")
+        self.db.row_factory = sqlite3.Row
+        self.db.execute("PRAGMA foreign_keys=ON")
+        self.addCleanup(self.db.close)
+        migrations = Path(__file__).resolve().parents[1] / "backend/vki"
+        for path in sorted(migrations.glob("*.sql")):
+            self.db.executescript(path.read_text())
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.record = {
+            "articleNumber": "101", "title": "Example issue", "url": "https://example.org/kb/101",
+            "status": "ok", "parsed": True, "products": ["Example Stack"],
+            "fetchedAt": "2026-01-01T00:00:00Z",
+            "body": "Issue\nThe service stops. See CVE-2026-1234 and CVE-2026-1235.\n\nResolution\nRestart the service.",
+        }
+        self.import_article()
+        self.package = analysis_package(self.db, "101")
+        source = self.package["input"]["article"]
+        self.version = source["article_version_id"]
+        self.evidence = [{"section_id": source["sections"][0]["section_id"], "quote": "The service stops."}]
+        self.result = {
+            "schema_version": "1.0", "prompt_revision": "1", "article_version_id": self.version,
+            "fields": {field: {"status": "unknown", "origin": None, "value": None, "evidence": []}
+                       for field in self.package["response_schema"]["properties"]["fields"]["required"]},
+            "category_suggestions": [],
+        }
+        self.result["fields"]["summary"] = {
+            "status": "known", "origin": "explicit", "value": "サービスが停止します。", "evidence": self.evidence,
+        }
+
+    def import_article(self):
+        (self.root / "article.json").write_text(json.dumps(self.record))
+        scan(self.db, self.root, None)
+
+    def test_raw_json_round_trip_and_version_isolation(self):
+        self.assertIn(self.version, self.package["prompt_text"])
+        self.assertNotIn("raw_json", self.package["input"]["article"])
+        first = submit_analysis(self.db, "101", self.result, "test-model")
+        self.assertEqual(first["validation_status"], "validated")
+        self.assertTrue(submit_analysis(self.db, "101", self.result, "test-model")["duplicate"])
+        summary = analysis_result(self.db, "101")["analysis"]["fields"]["summary"]
+        self.assertEqual(summary["value"]["value"], "サービスが停止します。")
+        self.assertIsNone(summary["review"])
+        self.record.update(fetchedAt="2026-02-01T00:00:00Z", body="Issue\nA revised article.")
+        self.import_article()
+        self.assertIsNone(analysis_result(self.db, "101")["analysis"])
+        self.assertIsNotNone(analysis_result(self.db, "101", self.version)["analysis"])
+        with self.assertRaises(MissingAnalysisTarget):
+            submit_analysis(self.db, "999", self.result)
+
+    def test_validates_claims_categories_and_multiple_security_ids(self):
+        fields = self.result["fields"]
+        fields["keywords"]["value"] = ["fabricated"]
+        with self.assertRaisesRegex(AnalysisError, "keywords"):
+            submit_analysis(self.db, "101", self.result)
+        fields["keywords"]["value"] = None
+        fields["article_types"] = {"status": "known", "origin": "explicit",
+                                   "value": ["type.invented"], "evidence": self.evidence}
+        with self.assertRaisesRegex(AnalysisError, "article_types"):
+            submit_analysis(self.db, "101", self.result)
+        fields["article_types"]["value"] = ["type.troubleshooting", "type.security"]
+        fields["security_references"] = {
+            "status": "known", "origin": "explicit",
+            "value": [{"type": "CVE", "identifier": identifier, "relation": "mentioned"}
+                      for identifier in ("CVE-2026-1234", "CVE-2026-1235")],
+            "evidence": [{"section_id": self.evidence[0]["section_id"], "quote": "CVE-2026-1234"}],
+        }
+        with self.assertRaisesRegex(AnalysisError, "CVE-2026-1235"):
+            submit_analysis(self.db, "101", self.result)
+        fields["security_references"]["evidence"][0]["quote"] = "CVE-2026-1234 and CVE-2026-1235"
+        self.assertFalse(submit_analysis(self.db, "101", self.result)["duplicate"])
+        fields["summary"]["evidence"] = [{"section_id": self.evidence[0]["section_id"], "quote": "Invented text."}]
+        with self.assertRaisesRegex(AnalysisError, "summary"):
+            submit_analysis(self.db, "101", self.result)
+
+    def test_review_preserves_original_and_rejects_stale_edits(self):
+        key = submit_analysis(self.db, "101", self.result)["analysis_id"]
+        payload = {"analysis_id": key, "field": "summary", "status": "incorrect",
+                   "note": "影響範囲が広すぎる", "base_review_id": None}
+        bad = review_field(self.db, "101", payload)
+        with self.assertRaises(ReviewConflict):
+            review_field(self.db, "101", payload)
+        fix = review_field(self.db, "101", {**payload, "status": "corrected",
+                           "base_review_id": bad["review_id"], "replacement": {
+                               "status": "known", "origin": "human", "value": "一部のサービスが停止します。",
+                               "evidence": [],
+                           }})
+        review_field(self.db, "101", {**payload, "status": "confirmed", "note": "",
+                                     "base_review_id": fix["review_id"]})
+        field = analysis_result(self.db, "101")["analysis"]["fields"]["summary"]
+        self.assertEqual(field["review"]["status"], "confirmed")
+        self.assertEqual(field["original"]["value"], "サービスが停止します。")
+        self.assertEqual(field["value"]["value"], "一部のサービスが停止します。")
+
+    def test_candidate_casefold_alias_and_human_approval(self):
+        suggestion = {"axis": "features", "label": "Example Feature", "reason": "分類候補", "evidence": self.evidence}
+        self.result["category_suggestions"] = [suggestion, {**suggestion, "label": "EXAMPLE FEATURE"}]
+        submit_analysis(self.db, "101", self.result)
+        candidates = analysis_result(self.db, "101")["analysis"]["category_candidates"]
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0]["status"], "pending")
+        manage_category(self.db, {"action": "accept", "candidate_id": candidates[0]["id"],
+                                  "category_id": "feature.example", "label": "Example Technology"})
+        catalog = analysis_package(self.db, "101")["input"]["category_catalog"]
+        entry = next(row for row in catalog if row["id"] == "feature.example")
+        self.assertIn("Example Feature", entry["aliases"])
+        self.result["fields"]["features"] = {"status": "known", "origin": "inferred",
+                                              "value": ["feature.example"], "evidence": self.evidence}
+        submit_analysis(self.db, "101", self.result)
+        self.assertEqual(analysis_result(self.db, "101")["analysis"]["category_candidates"][0]["status"], "accepted")

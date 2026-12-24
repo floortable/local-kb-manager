@@ -13,6 +13,11 @@ from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
 
 from . import extension
+from .analyses import (
+    MissingAnalysisTarget, ReviewConflict, analysis_package, analysis_result, category_catalog,
+    manage_category, review_field, submit_analysis,
+)
+from .analysis_schema import AnalysisError
 from .importer import now, scan
 from .queue import enqueue, prune_imported, queue_status
 from .search import search
@@ -20,8 +25,10 @@ from .sources import origin_metadata, recent_sources, record_notice, save_nickna
 from .views import article, inventory, overview
 
 DB = Path(os.environ.get("VKI_DB", "data/database/vki.sqlite3"))
-SCHEMA = 8
+SCHEMA = 9
 STATIC = Path(__file__).with_name("static")
+ANALYSIS_ROUTE = re.compile(r"/api/v1/articles/([0-9]{1,32})/(analysis-kit|analysis(?:/review)?)")
+CATEGORY_ROUTE = "/api/v1/analysis/categories"
 
 
 def connect(read_only=False):
@@ -53,6 +60,10 @@ class HealthHandler(BaseHTTPRequestHandler):
             self.headers.get("Authorization", "").encode(), ("Bearer " + token).encode())
 
     def do_POST(self):
+        path = urlsplit(self.path).path
+        if ANALYSIS_ROUTE.fullmatch(path) or path == CATEGORY_ROUTE:
+            self.handle_analysis(path, post=True)
+            return
         source_admin = self.path == "/api/v1/sources/nickname"
         token = os.environ.get("VKI_SOURCE_ADMIN_TOKEN" if source_admin else "VKI_SHARED_QUEUE_TOKEN", "")
         code, result = 404, {"error": "not_found"}
@@ -96,15 +107,19 @@ class HealthHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         route = urlsplit(self.path)
         path = route.path
+        if ANALYSIS_ROUTE.fullmatch(path) or path == CATEGORY_ROUTE:
+            self.handle_analysis(path)
+            return
         content_type = "application/json"
         attachment = None
         article_path = re.fullmatch(r"/api/v1/articles/([0-9]{1,32})", path)
-        if path in {"/", "/app.js", "/app.css", "/owl.png"}:
+        if path in {"/", "/app.js", "/app.css", "/owl.png", "/analysis-ui.mjs"}:
             filename, content_type = {
                 "/": ("index.html", "text/html; charset=utf-8"),
                 "/app.js": ("app.js", "text/javascript; charset=utf-8"),
                 "/app.css": ("app.css", "text/css; charset=utf-8"),
                 "/owl.png": ("owl.png", "image/png"),
+                "/analysis-ui.mjs": ("analysis-ui.mjs", "text/javascript; charset=utf-8"),
             }[path]
             code, body = 200, (STATIC / filename).read_bytes()
         elif path in {"/api/v1/extension", extension.DOWNLOAD, "/extension-icons.mjs"}:
@@ -188,6 +203,71 @@ class HealthHandler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Security-Policy", "default-src 'self'; object-src 'none'; frame-ancestors 'none'")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def handle_analysis(self, path, *, post=False):
+        route = ANALYSIS_ROUTE.fullmatch(path)
+        action = route[2] if route else "categories"
+        number = route[1] if route else None
+        writer = os.environ.get("VKI_ANALYSIS_TOKEN", "")
+        reviewer = os.environ.get("VKI_ANALYSIS_REVIEW_TOKEN", "")
+        if post:
+            self.close_connection = True
+        try:
+            if (post and action == "analysis-kit") or (not post and action == "analysis/review"):
+                raise MissingAnalysisTarget()
+            if action == "analysis-kit" or (post and action == "analysis"):
+                permitted = [writer, reviewer]
+            elif post:
+                permitted = [reviewer] if reviewer != writer else []
+            else:
+                permitted = None
+            if permitted is not None and not any(self.authorized(token) for token in permitted):
+                code, data = 401, {"error": "unauthorized"}
+            else:
+                with closing(connect(read_only=not post)) as db:
+                    if post:
+                        length = int(self.headers.get("Content-Length", "0"))
+                        if not 1 <= length <= 512 * 1024:
+                            raise AnalysisError("JSONのサイズが上限を超えたか、本文がありません")
+                        self.connection.settimeout(5)
+                        payload = json.loads(self.rfile.read(length))
+                        if action == "analysis":
+                            data = submit_analysis(db, number, payload, self.headers.get("X-Analysis-Model"))
+                        elif action == "analysis/review":
+                            data = review_field(db, number, payload)
+                        else:
+                            data = manage_category(db, payload)
+                    else:
+                        query = parse_qs(urlsplit(self.path).query, max_num_fields=4)
+                        version = query.get("version", [None])[0]
+                        db.execute("BEGIN")
+                        if action == "analysis-kit":
+                            data = analysis_package(db, number, version)
+                        elif action == "analysis":
+                            selected = query.get("id", [None])[0]
+                            if selected and (not re.fullmatch("[0-9]{1,18}", selected) or int(selected) < 1):
+                                raise AnalysisError("分析IDが不正です")
+                            data = analysis_result(db, number, version, int(selected) if selected else None)
+                        else:
+                            data = {"items": category_catalog(db)}
+                code = 200
+        except MissingAnalysisTarget:
+            code, data = 404, {"error": "not_found"}
+        except (ReviewConflict, sqlite3.IntegrityError):
+            code, data = 409, {"error": "conflict", "message": "他の更新と競合しました。表示を更新し、入力値を確認してください。"}
+        except AnalysisError as exc:
+            code, data = 422, {"error": "invalid_analysis", "message": str(exc)}
+        except (ValueError, TypeError, OverflowError, RecursionError, sqlite3.ProgrammingError):
+            code, data = 400, {"error": "invalid_parameters"}
+        except (OSError, sqlite3.Error):
+            code, data = 503, {"error": "unavailable"}
+        body = json.dumps(data).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
 

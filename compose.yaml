@@ -34,6 +34,8 @@ services:
       VKI_DISPLAY_TZ: "${VKI_DISPLAY_TZ:-}"
       VKI_SHARED_QUEUE_TOKEN: "${VKI_SHARED_QUEUE_TOKEN:-}"
       VKI_SOURCE_ADMIN_TOKEN: "${VKI_SOURCE_ADMIN_TOKEN:-}"
+      VKI_ANALYSIS_TOKEN: "${VKI_ANALYSIS_TOKEN:-}"
+      VKI_ANALYSIS_REVIEW_TOKEN: "${VKI_ANALYSIS_REVIEW_TOKEN:-}"
     depends_on:
       migrate:
         condition: service_completed_successfully

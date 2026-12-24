@@ -956,7 +956,15 @@ async function articleScreen(root, params) {
     if (change.diff.body?.length) detail.append(element("pre", change.diff.body.join("\n"), "diff"));
     return detail;
   }, "変更履歴はありません。"));
-  root.append(versions, body, attachments, history);
+  const analysis = element("details", null, "panel analysis-panel");
+  analysis.append(element("summary", "AI分析"));
+  root.append(versions, body, analysis, attachments, history);
+  analysis.addEventListener("toggle", () => {
+    if (!analysis.open || analysis.dataset.loaded) return;
+    analysis.dataset.loaded = "true";
+    void import("/analysis-ui.mjs").then(module => module.mountAnalysis(analysis, number, version.public_id))
+      .catch(() => analysis.append(element("p", "AI分析を表示できませんでした。", "error")));
+  });
 }
 
 async function render() {
