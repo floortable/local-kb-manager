@@ -1,10 +1,38 @@
 import re
+from uuid import uuid4
 
 from .normalize import fetched
 
 
 def quote_fts(value):
     return '"' + value.replace('"', '""') + '"'
+
+
+def highlighted_parts(text, start, end):
+    parts = []
+    remainder = text or ""
+    while start in remainder:
+        plain, _, match = remainder.partition(start)
+        match, marker, remainder = match.partition(end)
+        if not marker:
+            parts.append({"text": plain + match, "match": False})
+            break
+        if plain:
+            parts.append({"text": plain, "match": False})
+        parts.append({"text": match, "match": True})
+    if remainder:
+        parts.append({"text": remainder, "match": False})
+    return parts if any(part["match"] for part in parts) else []
+
+
+def short_literal_excerpt(text, query, start, end):
+    match = re.search(re.escape(query), text, flags=re.IGNORECASE)
+    if not match:
+        return ""
+    left = max(0, match.start() - 70)
+    right = min(len(text), match.end() + 110)
+    return ("…" if left else "") + text[left:match.start()] + start + match[0] + end + (
+        text[match.end():right]) + ("…" if right < len(text) else "")
 
 
 def search(db, q="", mode="auto", product="", fetched_from="", fetched_to="",
@@ -84,11 +112,42 @@ def search(db, q="", mode="auto", product="", fetched_from="", fetched_to="",
     total_items = db.execute("SELECT count(*) " + matching, args).fetchone()[0]
     total_pages = (total_items + limit - 1) // limit
     page = min(page, max(1, total_pages))
+    nonce = uuid4().hex
+    start, end = f"[hit-{nonce}]", f"[/hit-{nonce}]"
+    select_args = ()
+    body_hit, title_hit, literal_body = "NULL", "NULL", "NULL"
+    if joins and mode == "fulltext":
+        body_hit = "snippet(article_fts, 1, ?, ?, ' … ', 26)"
+        title_hit = "highlight(article_fts, 0, ?, ?)"
+        select_args = (start, end, start, end)
+    elif q and mode == "substring":
+        literal_body = "v.body_text"
     rows = db.execute(
         "SELECT a.article_number, v.public_id AS version_id, v.title, v.url, "
-        "f.fetched_at, f.updated_at, f.updated_raw, v.attachment_state "
+        "f.fetched_at, f.updated_at, f.updated_raw, v.attachment_state, "
+        """coalesce((
+            SELECT substr(s.text, 1, 360) FROM article_sections s
+            WHERE s.version_id=v.id AND lower(s.heading) IN ('issue','introduction','issue/introduction','issue / introduction')
+            AND length(trim(s.text)) > 0 ORDER BY s.position LIMIT 1
+        ), substr(v.body_text, 1, 360)) AS summary, """
+        + f"{body_hit} AS body_hit, {title_hit} AS title_hit, {literal_body} AS literal_body "
         + matching + f" ORDER BY {order} LIMIT ? OFFSET ?",
-        (*args, *order_args, limit, (page - 1) * limit),
+        (*select_args, *args, *order_args, limit, (page - 1) * limit),
     )
+    items = []
+    for row in rows:
+        item = dict(row)
+        summary = " ".join((item.pop("summary") or "").split())
+        item["summary"] = summary if len(summary) <= 260 else summary[:259].rstrip() + "…"
+        excerpt = item.pop("body_hit")
+        title_excerpt = item.pop("title_hit")
+        literal_text = item.pop("literal_body")
+        if literal_text is not None:
+            excerpt = short_literal_excerpt(literal_text, q, start, end)
+            title_excerpt = re.sub(re.escape(q), lambda match: start + match[0] + end,
+                                   item["title"], flags=re.IGNORECASE)
+        item["body_match"] = highlighted_parts(excerpt, start, end)
+        item["title_match"] = highlighted_parts(title_excerpt, start, end)
+        items.append(item)
     return {"page": page, "limit": limit, "total_items": total_items, "total_pages": total_pages,
-            "has_more": page < total_pages, "items": [dict(row) for row in rows]}
+            "has_more": page < total_pages, "items": items}

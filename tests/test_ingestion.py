@@ -261,7 +261,7 @@ class ImportTest(unittest.TestCase):
             scan(self.db, root, None)
             self.db.executescript((ROOT / "backend/vki/002.sql").read_text())
             self.assertEqual(len(search(self.db, "obsolete")["items"]), 1)
-            record.update(body="Resolution\ncurrent /var/log/new.log\n\nAttachments\ntrace.tar.gz\nDownload",
+            record.update(body="Issue\nService stops unexpectedly.\n\nResolution\nCheck current /var/log/new.log before restarting.\n\nAttachments\ntrace.tar.gz\nDownload",
                           fetchedAt="2026-01-02T00:00:00Z")
             path.write_text(json.dumps(record), encoding="utf-8")
             scan(self.db, root, None)
@@ -278,6 +278,15 @@ class ImportTest(unittest.TestCase):
                 self.assertEqual(search(self.db, query, mode=mode, prefix="1")["items"][0]["article_number"], "123")
             self.assertFalse(search(self.db, "Kernel curr ", mode="fulltext", prefix="1")["items"])
             self.assertFalse(search(self.db, 'unrelated" OR Kern', prefix="1")["items"])
+            result = search(self.db, "Kernel curr", mode="fulltext", prefix="1")["items"][0]
+            self.assertEqual(result["summary"], "Service stops unexpectedly.")
+            self.assertEqual([part["text"] for part in result["title_match"] if part["match"]], ["Kernel"])
+            self.assertEqual([part["text"] for part in result["body_match"] if part["match"]], ["current"])
+            self.assertIn("Check current /var/log/new.log before restarting.", "".join(
+                part["text"] for part in result["body_match"]))
+            literal = search(self.db, "/var/log/new", mode="substring")["items"][0]
+            self.assertEqual([part["text"] for part in literal["body_match"] if part["match"]], ["/var/log/new"])
+            self.assertEqual(search(self.db, "KB 123")["items"][0]["body_match"], [])
             self.assertEqual(self.count("article_versions"), 2)
             self.assertEqual(inventory(self.db)["items"][0]["article_number"], "123")
             self.assertTrue(inventory(self.db, number="123")["imported"])

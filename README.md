@@ -86,6 +86,8 @@ PYTHONPATH=backend python3 -m unittest discover -s tests -v
 
 トップページとKB検索画面では、入力を約150ミリ秒止めると検索結果が更新されます。検索方式、製品、添付条件、1ページの表示件数は「詳細条件」を開いて設定できます。検索結果には総件数と総ページ数を表示し、既定は1ページ50件です。
 
+各検索結果にはKB番号、タイトル、概要の抜粋を表示します。本文が一致した場合は、一致語を強調した前後の文章も表示します。添付情報と更新・取得日時は記事詳細で確認できます。
+
 ```sh
 curl -G http://127.0.0.1:8080/api/v1/search --data-urlencode 'q=KB 123'
 curl -G http://127.0.0.1:8080/api/v1/search --data-urlencode 'q=/var/log' --data-urlencode 'mode=substring'

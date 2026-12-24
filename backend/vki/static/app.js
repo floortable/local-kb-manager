@@ -420,12 +420,28 @@ function renderResults(root, params, {items, page, has_more: hasMore, total_page
   root.replaceChildren();
   if (!items.length) root.append(element("p", "該当するKBはありません。"));
   for (const item of items) {
-    const card = element("article", null, "panel");
-    card.append(element("div", "KB " + item.article_number + " · " + states[item.attachment_state], "meta"));
+    const card = element("article", null, "panel search-result");
+    card.append(element("div", "KB " + item.article_number, "meta"));
     const title = element("h2");
-    title.append(articleLink(item.article_number, item.title));
-    card.append(title, element("div", "KB更新 " + (item.updated_raw || "不明") +
-      " · 取得 " + (item.fetched_at || "不明"), "meta"));
+    const titleLink = articleLink(item.article_number, item.title);
+    if (item.title_match?.length) {
+      titleLink.replaceChildren();
+      appendMatches(titleLink, item.title_match);
+    }
+    title.append(titleLink);
+    card.append(title);
+    const excerpt = item.body_match || [];
+    const excerptText = excerpt.map(part => part.text).join("").replace(/\s+/g, " ").trim();
+    if (item.summary && item.summary !== excerptText) {
+      card.append(element("p", item.summary, "result-summary"));
+    }
+    if (excerpt.length) {
+      const context = element("div", null, "result-context");
+      const passage = element("p");
+      appendMatches(passage, excerpt);
+      context.append(element("span", "本文の一致箇所", "meta"), passage);
+      card.append(context);
+    }
     root.append(card);
   }
   const controls = element("div", null, "pagination");
@@ -438,6 +454,10 @@ function renderResults(root, params, {items, page, has_more: hasMore, total_page
   controls.append(element("span", page + " / " + totalPages + " ページ"));
   if (hasMore) controls.append(pageLink("次へ", page + 1));
   if (totalPages) root.append(controls);
+}
+
+function appendMatches(node, parts) {
+  for (const part of parts) node.append(part.match ? element("mark", part.text) : part.text);
 }
 
 function sourceLink(url) {
