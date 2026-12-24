@@ -41,8 +41,8 @@ function listing(items, render, empty) {
   return list;
 }
 
-async function api(path) {
-  const response = await fetch("/api/v1/" + path);
+async function api(path, signal) {
+  const response = await fetch("/api/v1/" + path, {signal});
   if (!response.ok) {
     const messages = {400: "検索条件を確認してください。", 404: "対象のKBまたは版が見つかりません。"};
     throw new Error(messages[response.status] || "データを取得できませんでした。");
@@ -104,14 +104,72 @@ async function searchScreen(root, params) {
   const button = element("button", "検索");
   button.type = "submit";
   form.append(button);
+  const status = element("p", "", "meta");
+  status.setAttribute("role", "status");
+  const results = element("section");
+  results.setAttribute("aria-label", "検索結果");
+  root.append(form, status, results);
+  let pending;
+  let timer;
+  let composing = false;
+  const formQuery = () => {
+    const query = new URLSearchParams(params);
+    query.delete("page");
+    for (const [name, value] of new FormData(form)) {
+      if (value.trim() && !(name === "mode" && value === "auto")) query.set(name, value);
+      else query.delete(name);
+    }
+    return query;
+  };
+  async function update(query) {
+    if (!root.isConnected) return;
+    pending = new AbortController();
+    const {signal} = pending;
+    const request = new URLSearchParams(query);
+    request.set("prefix", "1");
+    status.textContent = "検索中…";
+    results.setAttribute("aria-busy", "true");
+    try {
+      const response = await api("search?" + request, signal);
+      if (signal.aborted || !root.isConnected) return;
+      renderResults(results, query, response);
+      status.textContent = response.items.length ? "検索結果 " + response.items.length + "件（このページ）" : "";
+    } catch (error) {
+      if (signal.aborted || !root.isConnected) return;
+      results.replaceChildren();
+      status.textContent = error.message;
+    } finally {
+      if (!signal.aborted) results.removeAttribute("aria-busy");
+    }
+  }
+  function schedule(delay) {
+    clearTimeout(timer);
+    pending?.abort();
+    const query = formQuery();
+    history.replaceState(null, "", "#search" + (query.size ? "?" + query : ""));
+    timer = setTimeout(() => update(query), delay);
+  }
+  form.addEventListener("compositionstart", () => {
+    composing = true;
+    clearTimeout(timer);
+    pending?.abort();
+  });
+  form.addEventListener("compositionend", () => {
+    composing = false;
+    schedule(150);
+  });
+  form.addEventListener("input", event => {
+    if (!composing && !event.isComposing) schedule(event.target.tagName === "SELECT" ? 0 : 150);
+  });
   form.addEventListener("submit", event => {
     event.preventDefault();
-    const query = new URLSearchParams();
-    for (const [name, value] of new FormData(form)) if (value.trim()) query.set(name, value.trim());
-    location.hash = "search?" + query;
+    if (!composing) schedule(0);
   });
-  root.append(form);
-  const {items, page, has_more: hasMore} = await api("search?" + params);
+  await update(params);
+}
+
+function renderResults(root, params, {items, page, has_more: hasMore}) {
+  root.replaceChildren();
   if (!items.length) root.append(element("p", "該当するKBはありません。"));
   for (const item of items) {
     const card = element("article", null, "panel");

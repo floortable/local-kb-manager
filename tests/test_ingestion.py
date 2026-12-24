@@ -227,6 +227,11 @@ class ImportTest(unittest.TestCase):
                              "fetched_from": "2026-01-02T00:00:00Z"}):
                 self.assertEqual(search(self.db, **options)["items"][0]["article_number"], "123")
             self.assertFalse(search(self.db, 'unrelated" OR Kernel')["items"])
+            for query, mode in (("Kern", "auto"), ("Kernel curr", "fulltext"), ("KB 12", "auto")):
+                self.assertFalse(search(self.db, query, mode=mode)["items"])
+                self.assertEqual(search(self.db, query, mode=mode, prefix="1")["items"][0]["article_number"], "123")
+            self.assertFalse(search(self.db, "Kernel curr ", mode="fulltext", prefix="1")["items"])
+            self.assertFalse(search(self.db, 'unrelated" OR Kern', prefix="1")["items"])
             self.assertEqual(self.count("article_versions"), 2)
             dashboard = overview(self.db)
             self.assertEqual(dashboard["metrics"]["changes"], 1)

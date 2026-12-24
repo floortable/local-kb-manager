@@ -8,9 +8,13 @@ def quote_fts(value):
 
 
 def search(db, q="", mode="auto", product="", fetched_from="", fetched_to="",
-           updated_from="", updated_to="", attachment_state="", filename="", page="1", limit="25"):
+           updated_from="", updated_to="", attachment_state="", filename="", page="1", limit="25",
+           prefix="0"):
     if mode not in {"auto", "kb_id", "fulltext", "substring"}:
         raise ValueError("Unknown mode")
+    if prefix not in {"0", "1"}:
+        raise ValueError("Invalid prefix option")
+    use_prefix = prefix == "1" and bool(q) and not q[-1].isspace()
     if any(len(value) > 512 or "\0" in value for value in (q, product, filename)):
         raise ValueError("Invalid query")
     page, limit = int(page), int(limit)
@@ -23,13 +27,24 @@ def search(db, q="", mode="auto", product="", fetched_from="", fetched_to="",
 
     joins, where, args = "", ["1=1"], []
     order = "f.fetched_at DESC, a.id DESC"
+    order_args = []
     if q and mode == "kb_id":
-        where.append("a.article_number=?")
-        args.append(kb.group(1) if kb else q)
+        if use_prefix and kb:
+            number = kb.group(1)
+            where.append("a.article_number>=? AND a.article_number<?")
+            args.extend((number, number + ":"))
+            order = "(a.article_number=?) DESC, " + order
+            order_args.append(number)
+        else:
+            where.append("a.article_number=?")
+            args.append(kb.group(1) if kb else q)
     elif q and mode == "fulltext":
         joins = "JOIN article_fts ON article_fts.rowid=a.id"
         where.append("article_fts MATCH ?")
-        args.append(" AND ".join(quote_fts(part) for part in q.split()))
+        parts = [quote_fts(part) for part in q.split()]
+        if use_prefix and q[-1].isalnum():
+            parts[-1] += "*"
+        args.append(" AND ".join(parts))
         order = "bm25(article_fts, 5, 1, 2), " + order
     elif q and mode == "substring":
         if len(q) >= 3:
@@ -67,6 +82,6 @@ def search(db, q="", mode="auto", product="", fetched_from="", fetched_to="",
             FROM articles a JOIN article_versions v ON v.id=a.current_version_id
             JOIN fetch_events f ON f.id=a.current_fetch_id {joins}
             WHERE {' AND '.join(where)} ORDER BY {order} LIMIT ? OFFSET ?""",
-        (*args, limit + 1, (page - 1) * limit),
+        (*args, *order_args, limit + 1, (page - 1) * limit),
     ).fetchall()
     return {"page": page, "has_more": len(rows) > limit, "items": [dict(row) for row in rows[:limit]]}
