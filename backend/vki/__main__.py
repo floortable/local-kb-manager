@@ -18,7 +18,7 @@ from .search import search
 from .views import article, inventory, overview
 
 DB = Path(os.environ.get("VKI_DB", "data/database/vki.sqlite3"))
-SCHEMA = 3
+SCHEMA = 4
 STATIC = Path(__file__).with_name("static")
 
 
@@ -61,8 +61,11 @@ class HealthHandler(BaseHTTPRequestHandler):
                         raise ValueError("Invalid request size")
                     self.connection.settimeout(5)
                     request = json.loads(self.rfile.read(length))
-                    with closing(connect(read_only=True)) as db:
-                        state = enqueue(db, DB.with_name("pending-kb.txt"), request["number"])
+                    zone_name = os.environ.get("VKI_DISPLAY_TZ")
+                    zone = ZoneInfo(zone_name) if zone_name else None
+                    with closing(connect()) as db:
+                        state = enqueue(db, DB.with_name("pending-kb.txt"), request["number"],
+                                        request.get("updated_at"), zone)
                     code, result = 200, {"status": state}
                 except (KeyError, TypeError, ValueError):
                     code, result = 400, {"error": "invalid_parameters"}

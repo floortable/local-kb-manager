@@ -3,7 +3,8 @@ import {templateURL} from "./match.mjs";
 const form = document.querySelector("#settings");
 const message = document.querySelector("#message");
 const {config} = await chrome.storage.local.get("config");
-for (const name of ["template", "server", "queue", "queueToken"]) {
+const fields = ["template", "server", "queue", "queueToken", "updatedSelector"];
+for (const name of fields) {
   form.elements[name].value = config?.[name] || "";
 }
 form.elements.enabled.checked = config?.enabled === true;
@@ -11,9 +12,13 @@ form.addEventListener("submit", async event => {
   event.preventDefault();
   try {
     const data = new FormData(form);
-    const settings = Object.fromEntries(["template", "server", "queue", "queueToken"].map(name => [name, data.get(name).trim()]));
+    const settings = Object.fromEntries(fields.map(name => [name, data.get(name).trim()]));
     settings.enabled = data.has("enabled");
-    templateURL(settings.template);
+    const target = templateURL(settings.template);
+    if (settings.updatedSelector) {
+      document.querySelector(settings.updatedSelector);
+      if (!settings.queueToken) throw new Error("更新確認には共有キューのトークンが必要です。");
+    }
     if (!settings.queueToken && (!settings.queue.startsWith("/") || !settings.queue.endsWith(".txt"))) {
       throw new Error("追記先の .txt ファイルを絶対パスで指定してください。");
     }
@@ -23,10 +28,13 @@ form.addEventListener("submit", async event => {
       throw new Error("Local KBのURLは http(s)://ホスト:ポート の形で指定してください。");
     }
     settings.server = server.origin;
+    const origin = url => url.protocol + "//" + url.hostname + "/*";
+    const origins = new Set([origin(server)]);
+    if (settings.updatedSelector) origins.add(origin(target));
     if (settings.enabled && !await chrome.permissions.request({
-      origins: [server.protocol + "//" + server.hostname + "/*"],
+      origins: [...origins],
     })) {
-      throw new Error("Local KBホストへのアクセスを許可してください。");
+      throw new Error("設定したホストへのアクセスを許可してください。");
     }
     await chrome.storage.local.set({config: settings});
     message.textContent = "設定をこのChromeプロファイルに保存しました。";

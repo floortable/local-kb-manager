@@ -15,15 +15,37 @@ async function lookup(server, number) {
   return data;
 }
 
-async function appendShared(config, number) {
+async function appendShared(config, number, updatedAt) {
   const url = new URL("/api/v1/queue", config.server);
   const response = await fetch(url, {
     method: "POST", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(5000),
     headers: {"Content-Type": "application/json", Authorization: "Bearer " + config.queueToken},
-    body: JSON.stringify({number}),
+    body: JSON.stringify({number, updated_at: updatedAt}),
   });
   if (!response.ok) throw new Error("Queue request failed");
   return response.json();
+}
+
+async function readPageUpdate(tabId, address, selector) {
+  const [injection] = await chrome.scripting.executeScript({
+    target: {tabId},
+    args: [address, selector],
+    func: async (expectedAddress, dateSelector) => {
+      for (let attempt = 0; attempt < 12 && location.href === expectedAddress; attempt++) {
+        const matches = document.querySelectorAll(dateSelector);
+        if (matches.length === 1) {
+          const node = matches[0];
+          const value = (node.getAttribute("datetime") || node.textContent).trim()
+            .replace(/^(?:last updated|updated time|updated at|更新日時)\s*[:：]\s*/i, "")
+            .replace(/\s+/g, " ");
+          if (value && value.length <= 128) return value;
+        }
+        await new Promise(resolve => setTimeout(resolve, 250));
+      }
+      return null;
+    },
+  });
+  return injection?.result ?? null;
 }
 
 async function check(tabId, address) {
@@ -46,6 +68,24 @@ async function check(tabId, address) {
     if (data.imported) {
       const updated = data.item.updated_at || data.item.updated_raw || "不明";
       [text, title] = ["OK", "取り込み済み・KB更新 " + updated];
+      if (config.queueToken && config.updatedSelector) {
+        try {
+          const pageUpdated = await readPageUpdate(tabId, address, config.updatedSelector);
+          if (!pageUpdated) {
+            [text, title] = ["?", "ページの更新日時を確認できません。"];
+          } else {
+            const result = await appendShared(config, number, pageUpdated);
+            [text, title] = {
+              imported: [text, title],
+              not_comparable: ["?", "更新日時を比較できません。日付形式とタイムゾーンを確認してください。"],
+              refresh_queued: ["↻", "更新あり・再取得を依頼済み"],
+              refresh_pending: ["↻", "更新あり・再取得キューに登録済み"],
+            }[result.status];
+          }
+        } catch {
+          [text, title] = ["!", "更新確認に失敗しました。ページのアクセス許可と共有キュー設定を確認してください。"];
+        }
+      }
     } else {
       try {
         const result = config.queueToken ? await appendShared(config, number) :
