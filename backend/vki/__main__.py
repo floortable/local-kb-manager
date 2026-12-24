@@ -101,12 +101,17 @@ class HealthHandler(BaseHTTPRequestHandler):
 def main():
     logging.basicConfig(level=logging.INFO)
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=("migrate", "scan", "watch", "serve"))
+    parser.add_argument("command", choices=("migrate", "scan", "watch", "serve", "export-ids"))
     parser.add_argument("--incoming", type=Path, default=Path("/data/incoming"))
     parser.add_argument("--archive", action="store_true", help="Move saved JSON to incoming/Archive")
     args = parser.parse_args()
     if args.command == "migrate":
         migrate()
+        return
+    if args.command == "export-ids":
+        with closing(connect(read_only=True)) as db:
+            for row in db.execute("SELECT article_number FROM articles WHERE current_version_id IS NOT NULL ORDER BY article_number"):
+                print(row[0])
         return
     if args.command == "serve":
         with ThreadingHTTPServer(("0.0.0.0", 8080), HealthHandler) as server:

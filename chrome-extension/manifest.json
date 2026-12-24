@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "Local KB Queue",
+  "description": "Check article numbers against a local list and queue missing entries.",
+  "version": "1.0.0",
+  "permissions": ["tabs", "storage", "nativeMessaging"],
+  "background": {"service_worker": "background.js", "type": "module"},
+  "options_ui": {"page": "options.html", "open_in_tab": true},
+  "action": {"default_title": "Local KB Queue"}
+}
