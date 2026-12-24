@@ -7,6 +7,7 @@ from pathlib import Path
 from datetime import date
 from unittest.mock import patch
 
+from vki.capture import capture_article
 from vki.importer import archive_file, scan
 from vki.normalize import canonical, digest
 from vki.queue import enqueue, prune_imported
@@ -26,10 +27,41 @@ class ImportTest(unittest.TestCase):
         self.db.executescript((ROOT / "backend/vki/001.sql").read_text())
         self.db.executescript((ROOT / "backend/vki/005.sql").read_text())
         self.db.executescript((ROOT / "backend/vki/006.sql").read_text())
+        self.db.executescript((ROOT / "backend/vki/012.sql").read_text())
         self.addCleanup(self.db.close)
 
     def count(self, table):
         return self.db.execute("SELECT count(*) FROM " + table).fetchone()[0]
+
+    def test_browser_capture_uses_import_history_and_records_client_nickname(self):
+        origin = {"installation_id": "e2488668-1bd8-48ec-8cfa-cf45d6fc9960",
+                  "extension_version": "2.0.0", "nickname": "検証Chrome"}
+        request = {**origin, "number": "101", "title": "Example", "url": "https://example.org/kb/101",
+                   "body": "First article revision", "products": ["Example Platform"],
+                   "updated_at": "2026-01-01T10:00:00Z"}
+        peer = "192.0.2.5"
+        self.assertEqual(capture_article(self.db, request, peer, None), "initial")
+        self.assertEqual(capture_article(self.db, request, peer, None), "unchanged")
+        revised = {**request, "body": "Current article revision", "products": None,
+                   "nickname": "別の表示名", "updated_at": "2026-01-02T10:00:00Z"}
+        self.assertEqual(capture_article(self.db, revised, peer, None), "updated")
+        self.assertEqual(capture_article(self.db, request, peer, None), "stale")
+        self.assertEqual(capture_article(self.db, {**request, "updated_at": None}, peer, None),
+                         "unverified_update")
+        with self.assertRaises(ValueError):
+            capture_article(self.db, {**request, "url": "file:///example"}, peer, None)
+        self.assertEqual(self.count("article_versions"), 2)
+        self.assertEqual(self.count("fetch_events"), 2)
+        self.assertEqual(self.count("import_files"), 0)
+        self.assertEqual(overview(self.db)["sources"]["chrome_matched"], 1)
+        self.assertEqual(article(self.db, "101")["products"], ["Example Platform"])
+        save_nickname(self.db, peer, "管理者の名前")
+        notices = recent_sources(self.db)["items"]
+        self.assertEqual([note["status"] for note in notices],
+                         ["capture_updated", "capture_unchanged", "capture_initial"])
+        self.assertEqual(notices[0]["client_nickname"], "別の表示名")
+        self.assertEqual(notices[-1]["client_nickname"], "検証Chrome")
+        self.assertEqual(notices[0]["nickname"], "管理者の名前")
 
     def test_related_numbers_require_explicit_labels_or_same_host_links(self):
         body = """

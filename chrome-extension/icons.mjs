@@ -7,7 +7,7 @@ export const states = {
   update_available: {mark: "↑", color: "#984d06", label: "取得済み・新しい更新あり"},
   update_queued: {mark: "↻", color: "#6940a6", label: "更新の再取得待ち"},
   update_unknown: {mark: "?", color: "#66552f", label: "取得済み・更新日時を比較できません"},
-  error: {mark: "!", color: "#a32237", label: "照会または追記に失敗"},
+  error: {mark: "!", color: "#a32237", label: "照会または連携に失敗"},
 };
 
 export function drawIcon(state, size) {

@@ -19,16 +19,17 @@ from .analyses import (
 )
 from .analysis_json import AnalysisJSONError, parse_analysis_json
 from .analysis_schema import AnalysisError
+from .capture import MAX_CAPTURE_BYTES, capture_article
 from .importer import now, scan
 from .queue import enqueue, prune_imported, queue_status
 from .related import queue_related
 from .search import search
 from .semantic import watch_index
-from .sources import origin_metadata, recent_sources, record_notice, save_nickname
+from .sources import client_nickname, origin_metadata, recent_sources, record_notice, save_nickname
 from .views import article, inventory, overview
 
 DB = Path(os.environ.get("VKI_DB", "data/database/vki.sqlite3"))
-SCHEMA = 11
+SCHEMA = 12
 STATIC = Path(__file__).with_name("static")
 ANALYSIS_ROUTE = re.compile(r"/api/v1/articles/([0-9]{1,32})/(analysis-kit|analysis(?:/review)?)")
 CATEGORY_ROUTE = "/api/v1/analysis/categories"
@@ -68,16 +69,17 @@ class HealthHandler(BaseHTTPRequestHandler):
             self.handle_analysis(path, post=True)
             return
         source_admin = self.path == "/api/v1/sources/nickname"
+        capture = self.path == "/api/v1/extension/capture"
         token = os.environ.get("VKI_SOURCE_ADMIN_TOKEN" if source_admin else "VKI_SHARED_QUEUE_TOKEN", "")
         code, result = 404, {"error": "not_found"}
         self.close_connection = True
-        if (self.path == "/api/v1/queue" or source_admin) and token:
+        if (self.path == "/api/v1/queue" or source_admin or capture) and token:
             if not self.authorized(token):
                 code, result = 401, {"error": "unauthorized"}
             else:
                 try:
                     length = int(self.headers.get("Content-Length", "0"))
-                    if not 1 <= length <= 1024:
+                    if not 1 <= length <= (MAX_CAPTURE_BYTES if capture else 1024):
                         raise ValueError("Invalid request size")
                     self.connection.settimeout(5)
                     request = json.loads(self.rfile.read(length))
@@ -86,19 +88,28 @@ class HealthHandler(BaseHTTPRequestHandler):
                             save_nickname(db, request["ip"], request["nickname"])
                             code, result = 200, {"status": "saved"}
                         else:
-                            installation, version = origin_metadata(request)
                             zone_name = os.environ.get("VKI_DISPLAY_TZ")
                             zone = ZoneInfo(zone_name) if zone_name else None
-                            received_at = now()
-                            state = enqueue(db, DB.with_name("pending-kb.txt"), request["number"],
-                                            request.get("updated_at"), zone)
-                            record_notice(db, request["number"], received_at, self.client_address[0],
-                                          installation, version, state)
+                            if capture:
+                                state = capture_article(db, request, self.client_address[0], zone)
+                                if state in {"initial", "updated", "unchanged"}:
+                                    try:
+                                        prune_imported(db, DB.with_name("pending-kb.txt"), zone)
+                                    except (OSError, sqlite3.Error):
+                                        logging.warning("Queue cleanup deferred after browser capture.")
+                            else:
+                                installation, version = origin_metadata(request)
+                                nickname = client_nickname(request)
+                                received_at = now()
+                                state = enqueue(db, DB.with_name("pending-kb.txt"), request["number"],
+                                                request.get("updated_at"), zone)
+                                record_notice(db, request["number"], received_at, self.client_address[0],
+                                              installation, version, state, nickname)
                             code, result = 200, {"status": state}
-                except (KeyError, TypeError, ValueError):
+                except (KeyError, TypeError, ValueError, RecursionError, OverflowError):
                     code, result = 400, {"error": "invalid_parameters"}
                 except (OSError, sqlite3.Error):
-                    code, result = 503, {"error": "queue_unavailable"}
+                    code, result = 503, {"error": "capture_unavailable" if capture else "queue_unavailable"}
         body = json.dumps(result).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")

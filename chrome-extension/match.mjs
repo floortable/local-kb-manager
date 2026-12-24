@@ -97,3 +97,15 @@ export function articleNumber(templates, address) {
   }
   return matches.size === 1 ? [...matches][0] : null;
 }
+
+export function articleSourceURL(templates, address, number) {
+  if (articleNumber(templates, address) !== number) return null;
+  let url = new URL(address);
+  url.hash = "";
+  for (const key of new Set(url.searchParams.keys())) {
+    const candidate = new URL(url);
+    candidate.searchParams.delete(key);
+    if (articleNumber(templates, candidate.href) === number) url = candidate;
+  }
+  return url.href;
+}

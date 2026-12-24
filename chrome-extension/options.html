@@ -7,11 +7,18 @@
   <p><label>対象KBサイト（1行に1ドメインまたはURLパターン）<br><textarea name="template" cols="65" rows="3" required placeholder="kb.example.org"></textarea></label><br>
   <small>ドメイン名だけで設定できます。個別のパスに限定する場合は {id} を含むURLを指定してください。</small></p>
   <p><label>Local KBのURL<br><input name="server" size="65" required placeholder="http://127.0.0.1:8080"></label></p>
-  <p><label>共有キューのトークン（サーバーで追記する場合）<br><input name="queueToken" type="password" size="65" autocomplete="off"></label></p>
+  <p><label>共有キューのトークン（サーバーに連携する場合）<br><input name="queueToken" type="password" size="65" autocomplete="off"></label></p>
+  <p><label>このChromeのニックネーム（任意）<br><input name="nickname" size="45" maxlength="60"></label></p>
+  <p><label>連携する内容<br><select name="captureMode">
+    <option value="queue">KB番号のみ</option>
+    <option value="body">タイトルと本文も直接登録</option>
+  </select></label></p>
+  <p><label>本文のCSSセレクター（本文モードで必須）<br><input name="bodySelector" size="65" placeholder="article"></label></p>
+  <p><label>製品名のCSSセレクター（任意、一要素につき一製品）<br><input name="productsSelector" size="65" placeholder=".article-product"></label></p>
   <p><label>ページの更新日時を示すCSSセレクター（再取得を有効にする場合）<br><input name="updatedSelector" size="65" placeholder="time[data-kb-updated]"></label></p>
   <p><label>ローカル追記先（共有キューを使わない場合）<br><input name="queue" size="65" placeholder="/path/to/queue.txt"></label></p>
   <p><label><input type="checkbox" name="enabled"> 閲覧中のKBを自動確認する</label></p>
-  <p><label><input type="checkbox" name="autoQueue"> 未取得または更新ありの場合に自動で取得を依頼する</label></p>
+  <p><label><input type="checkbox" name="autoQueue"> 未取得または更新ありの場合に自動で連携する</label></p>
   <button>保存</button>
 </form>
 <p id="message" role="status"></p>

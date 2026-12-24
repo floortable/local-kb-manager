@@ -205,7 +205,8 @@ function extensionPanel() {
     "Chromeで chrome://extensions/ を開き、デベロッパー モードをオンにします。",
     "「パッケージ化されていない拡張機能を読み込む」から、manifest.json がある chrome-extension フォルダを選びます。",
     "フクロウのアイコンから「設定」を開き、対象KBサイトのドメイン名、このLocal KBのURL、共有キューのトークンを設定します。",
-    "自動確認と自動依頼を有効にして保存し、Chromeが示すサイトへのアクセスを許可します。",
+    "「KB番号のみ」または「タイトルと本文も直接登録」を選び、自動確認と自動連携を有効にします。本文モードでは本文のCSSセレクターも設定します。",
+    "必要に応じてこのChromeのニックネームを入力して保存し、Chromeが示すサイトへのアクセスを許可します。",
   ]) instructions.append(element("li", step));
   help.append(element("summary", "Windowsでのインストール・更新方法"), instructions,
     element("p", "共有キューのトークンはLocal KBの管理者から受け取ってください。Windowsではローカルヘルパーの登録は不要です。", "meta"),
@@ -245,7 +246,7 @@ function sourcePanel(sources) {
   const section = panel("KBの登録経路");
   const cards = element("div", null, "grid source-metrics");
   for (const [key, label] of Object.entries({
-    chrome_matched: "Chromeの取得依頼と照合",
+    chrome_matched: "Chromeの直接登録・取得依頼",
     other_or_unknown: "その他・経路不明",
   })) {
     const card = element("div", label, "metric");
@@ -313,9 +314,12 @@ function sourcePanel(sources) {
         const installation = item.installation_id ?
           "Chrome " + (item.extension_version || "") + " · " + item.installation_id : "クライアントIDなし";
         const status = {queued: "新規依頼", pending: "依頼済み", refresh_queued: "再取得依頼",
-          refresh_pending: "再取得依頼済み", imported: "取得済み", not_comparable: "日時比較不可"};
+          refresh_pending: "再取得依頼済み", imported: "取得済み", not_comparable: "日時比較不可",
+          capture_initial: "本文を直接登録", capture_updated: "本文の更新を登録",
+          capture_unchanged: "同一内容", capture_historical: "本文を履歴に保存"};
         entry.append(element("strong", "KB " + item.article_number), " · ", edit,
-          element("div", installation + " · " + (status[item.status] || item.status) +
+          element("div", (item.client_nickname ? "拡張の申告名 " + item.client_nickname + " · " : "") +
+            installation + " · " + (status[item.status] || item.status) +
             " · " + item.received_at, "meta"));
         return entry;
       }, "通知履歴はまだありません。");

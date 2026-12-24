@@ -20,12 +20,22 @@ def origin_metadata(request):
     return installation, version
 
 
-def record_notice(db, number, received_at, peer, installation, version, status):
+def client_nickname(request):
+    nickname = request.get("nickname", "")
+    if not isinstance(nickname, str) or len(nickname) > 60 or any(
+        ord(char) < 32 or ord(char) == 127 for char in nickname
+    ):
+        raise ValueError("Invalid nickname")
+    return nickname.strip() or None
+
+
+def record_notice(db, number, received_at, peer, installation, version, status, nickname=None):
     with db:
         db.execute("""
-            INSERT INTO queue_notices(article_number,received_at,peer_ip,installation_id,extension_version,status)
-            VALUES(?,?,?,?,?,?)
-        """, (number, received_at, str(ip_address(peer)), installation, version, status))
+            INSERT INTO queue_notices(article_number,received_at,peer_ip,installation_id,extension_version,status,
+                                      client_nickname)
+            VALUES(?,?,?,?,?,?,?)
+        """, (number, received_at, str(ip_address(peer)), installation, version, status, nickname))
 
 
 def source_totals(db):
@@ -33,7 +43,7 @@ def source_totals(db):
         SELECT count(*), count(CASE WHEN EXISTS (
             SELECT 1 FROM queue_notices n
             WHERE n.article_number=a.article_number AND n.received_at<=a.first_seen_at
-            AND n.installation_id IS NOT NULL AND n.status IN ('queued','pending')
+            AND n.installation_id IS NOT NULL AND n.status IN ('queued','pending','capture_initial')
         ) THEN 1 END) FROM articles a
     """).fetchone()
     return {"chrome_matched": matched, "other_or_unknown": total - matched}

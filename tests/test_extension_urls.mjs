@@ -1,8 +1,17 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {articleNumber, compileTemplates, targetOrigins} from "../chrome-extension/match.mjs";
+import {articleNumber, articleSourceURL, compileTemplates, targetOrigins} from "../chrome-extension/match.mjs";
 
 const template = "https://example.org/kb?articleId={id}&view=article";
+
+test("capture URLs retain only identifiers and template parameters", () => {
+  assert.equal(articleSourceURL(template,
+    "https://example.org/kb?view=article&articleNumber=123&tracking=abc#token", "123"),
+    "https://example.org/kb?view=article&articleNumber=123");
+  assert.equal(articleSourceURL("example.org", "https://example.org/kb/123?tracking=abc", "123"),
+    "https://example.org/kb/123");
+  assert.equal(articleSourceURL("example.org", "https://example.net/kb/123", "123"), null);
+});
 
 test("query aliases work with reordered parameters, extra parameters and fragments", () => {
   for (const key of ["articleId", "articleNumber"]) {

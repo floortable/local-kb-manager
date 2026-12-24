@@ -4,12 +4,14 @@ import {drawIcon, states} from "./icons.mjs";
 const form = document.querySelector("#settings");
 const message = document.querySelector("#message");
 const {config} = await chrome.storage.local.get("config");
-const fields = ["template", "server", "queue", "queueToken", "updatedSelector"];
+const fields = ["template", "server", "queue", "queueToken", "updatedSelector", "nickname",
+  "bodySelector", "productsSelector"];
 for (const name of fields) {
   form.elements[name].value = config?.[name] || "";
 }
 form.elements.enabled.checked = config?.enabled === true;
 form.elements.autoQueue.checked = config?.autoQueue !== false;
+form.elements.captureMode.value = config?.captureMode === "body" ? "body" : "queue";
 const legend = document.querySelector("#legend");
 for (const [state, {label}] of Object.entries(states)) {
   const item = document.createElement("li");
@@ -27,9 +29,15 @@ form.addEventListener("submit", async event => {
     const settings = Object.fromEntries(fields.map(name => [name, data.get(name).trim()]));
     settings.enabled = data.has("enabled");
     settings.autoQueue = data.has("autoQueue");
+    settings.captureMode = data.get("captureMode") === "body" ? "body" : "queue";
     const targets = compileTemplates(settings.template);
+    for (const selector of [settings.bodySelector, settings.productsSelector, settings.updatedSelector]) {
+      if (selector) document.querySelector(selector);
+    }
+    if (settings.captureMode === "body" && (!settings.bodySelector || !settings.queueToken)) {
+      throw new Error("本文の自動連携には本文のCSSセレクターと共有キューのトークンが必要です。");
+    }
     if (settings.updatedSelector) {
-      document.querySelector(settings.updatedSelector);
       if (!settings.queueToken) throw new Error("更新確認には共有キューのトークンが必要です。");
     }
     if (!settings.queueToken && (!settings.queue.startsWith("/") || !settings.queue.endsWith(".txt"))) {
