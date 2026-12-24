@@ -5,5 +5,9 @@ h1 { font-size: 1.05rem; margin: .25rem 0; }
 .release { border-top: 1px solid #e0e6ef; margin-top: .8rem; padding-top: .5rem; font-size: .85rem; }
 .release p { margin: 0; color: #4a5b6a; }
 .release a { color: #075b80; }
-footer { display: flex; gap: .5rem; margin-top: 1rem; }
+footer { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: 1rem; }
+#local-kb { color: #fff; background: #2456a6; border-radius: .35rem; padding: .35rem .7rem; text-decoration: none; }
+#debug { margin-top: .8rem; }
+#debug summary { cursor: pointer; font-weight: 650; }
+#trace { box-sizing: border-box; width: 100%; margin: .4rem 0; resize: vertical; font: 12px/1.4 monospace; }
 button { border: 1px solid #7d8c99; border-radius: .35rem; background: #fff; color: inherit; padding: .35rem .7rem; cursor: pointer; }

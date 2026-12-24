@@ -14,7 +14,13 @@
     <p id="version"></p>
     <a id="download" hidden target="_blank" rel="noopener noreferrer">最新版をダウンロード</a>
   </div>
+  <details id="debug" hidden>
+    <summary>デバッグ情報</summary>
+    <textarea id="trace" aria-label="今回の診断ログ" readonly rows="8"></textarea>
+    <button id="copy-trace" type="button">ログをコピー</button>
+  </details>
   <footer>
+    <a id="local-kb" hidden target="_blank" rel="noopener noreferrer">Local KBを開く</a>
     <button id="refresh" type="button">再確認</button>
     <button id="settings" type="button">設定</button>
   </footer>

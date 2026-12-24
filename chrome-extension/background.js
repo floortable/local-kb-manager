@@ -1,5 +1,6 @@
 import {articleNumber, articleSourceURL} from "./match.mjs";
 import {drawIcon, states} from "./icons.mjs";
+import {readArticlePage} from "./capture-page.mjs";
 
 const host = "org.local_kb_manager.queue";
 
@@ -35,13 +36,19 @@ async function lookup(server, number, updatedAt) {
   url.searchParams.set("number", number);
   if (updatedAt) url.searchParams.set("source_updated", updatedAt);
   const response = await fetch(url, {cache: "no-store", redirect: "error", signal: AbortSignal.timeout(5000)});
-  if (!response.ok) throw new Error("Inventory request failed");
+  if (!response.ok) throw httpError(response, "Local KBの照会に失敗しました");
   const data = await response.json();
   if (data.article_number !== number || !Object.hasOwn(states, data.status) ||
       !(data.imported === true ? data.item?.article_number === number : data.imported === false && data.item === null)) {
     throw new Error("Invalid inventory response");
   }
   return data;
+}
+
+function httpError(response, message) {
+  const error = new Error(message);
+  error.httpStatus = response.status;
+  return error;
 }
 
 async function sendShared(config, path, article) {
@@ -54,42 +61,28 @@ async function sendShared(config, path, article) {
       extension_version: chrome.runtime.getManifest().version,
     }),
   });
-  if (!response.ok) throw new Error(response.status === 401 ?
+  if (!response.ok) throw httpError(response, response.status === 401 ?
     "共有キューのトークンを確認してください" : "Local KBが連携を受け付けませんでした");
   return response.json();
 }
 
-async function capturePage(tabId, address, config) {
+async function capturePage(tabId, address, config, debug) {
   const [injection] = await chrome.scripting.executeScript({
     target: {tabId},
-    args: [address, config.bodySelector, config.productsSelector || ""],
-    func: async (expected, bodySelector, productsSelector) => {
-      for (let attempt = 0; attempt < 12 && location.href === expected; attempt++) {
-        const nodes = document.querySelectorAll(bodySelector);
-        const root = nodes.length === 1 ? nodes[0] : null;
-        if (root && root !== document.body && root !== document.documentElement &&
-            root.getClientRects().length && getComputedStyle(root).visibility === "visible" &&
-            !document.querySelector('input[type="password"]')) {
-          const body = root.innerText?.trim();
-          const title = (root.querySelector("h1")?.innerText ||
-            document.querySelector("h1")?.innerText || document.title).trim();
-          if (title && body && !/^(?:loading[. …]*|読み込み中[. …]*)$/i.test(body)) {
-            if (body.length > 500000 || title.length > 1024) return {tooLarge: true};
-            const products = productsSelector
-              ? [...new Set([...document.querySelectorAll(productsSelector)]
-                  .map(node => node.innerText?.trim()).filter(Boolean))]
-              : [];
-            return {title, body, products: products.length ? products : null};
-          }
-        }
-        await new Promise(resolve => setTimeout(resolve, 250));
-      }
-      return null;
-    },
+    args: [address, config.bodySelector, config.productsSelector || "", config.excludeSelector || ""],
+    func: readArticlePage,
   });
-  if (injection?.result?.tooLarge) throw new Error("タイトルまたは本文が送信上限を超えています");
-  if (!injection?.result) throw new Error("記事本文が見つかりません。本文のCSSセレクターを確認してください");
-  return injection.result;
+  const {code, matches, characters, productCount, article} = injection?.result || {code: "no_result"};
+  debug("extract", {code, matches, characters, productCount});
+  if (article) return article;
+  const messages = {
+    multiple_bodies: "本文のCSSセレクターが複数の要素に一致しています",
+    invalid_container: "ページ全体ではなく記事本文の要素を指定してください",
+    invalid_selector: "CSSセレクターの書式を確認してください",
+    login_form: "ログインを完了してから記事を開き直してください",
+    too_large: "タイトルまたは本文が送信上限を超えています",
+  };
+  throw new Error(messages[code] || "記事本文が見つかりません。本文のCSSセレクターを確認してください");
 }
 
 async function readPageUpdate(tabId, address, selector) {
@@ -117,9 +110,18 @@ async function readPageUpdate(tabId, address, selector) {
 async function check(tabId, address) {
   const generation = Symbol();
   checkGeneration.set(tabId, generation);
-  if (!address || !/^https?:\/\//i.test(address)) return show(tabId, "inactive");
+  if (!address || !/^https?:\/\//i.test(address)) {
+    await Promise.allSettled([chrome.storage.session.remove("kb-debug-" + tabId), show(tabId, "inactive")]);
+    return;
+  }
   const settings = await chrome.storage.local.get("config");
   const config = settings.config;
+  const trace = config?.debug === true ? {
+    at: new Date().toISOString(), mode: config.captureMode === "body" ? "body" : "queue",
+    automatic: config.autoQueue !== false, stages: [],
+  } : null;
+  const debug = (stage, data) => trace?.stages.push({stage, ...data});
+  const saveTrace = () => trace && chrome.storage.session.set({["kb-debug-" + tabId]: trace});
   let number;
   try {
     if (config?.enabled) number = articleNumber(config.template, address);
@@ -127,37 +129,49 @@ async function check(tabId, address) {
     number = null;
   }
   if (!number) {
-    if (checkGeneration.get(tabId) === generation) await show(tabId, "inactive");
+    if (checkGeneration.get(tabId) === generation) {
+      debug("match", {matched: false});
+      await Promise.allSettled([saveTrace(), show(tabId, "inactive")]);
+    }
     return;
   }
   let state = "error";
   let detail = "";
+  let phase = "inventory";
   try {
     if (checkGeneration.get(tabId) !== generation) return;
+    debug("match", {matched: true});
     await show(tabId, "checking", "", number);
     let data = await lookup(config.server, number);
     let pageUpdated;
     state = data.status;
+    debug("inventory", {status: state});
     if (data.imported && config.updatedSelector) {
+      phase = "update";
       pageUpdated = await readPageUpdate(tabId, address, config.updatedSelector);
       state = pageUpdated ? (await lookup(config.server, number, pageUpdated)).status : "update_unknown";
+      debug("update", {found: Boolean(pageUpdated), status: state});
     }
     if (checkGeneration.get(tabId) !== generation) return;
     const needsArticle = state === "missing" || state === "update_available";
     if (config.autoQueue !== false && config.captureMode === "body" &&
         (needsArticle || state === "queued" || state === "update_queued")) {
+      phase = "extract";
       if (!config.bodySelector || !config.queueToken) {
         throw new Error("本文のCSSセレクターと共有キューのトークンを設定してください");
       }
       const tab = await chrome.tabs.get(tabId);
       if (tab.url !== address || tab.status === "loading" || checkGeneration.get(tabId) !== generation) return;
       await show(tabId, "checking", "記事本文を確認して登録中", number);
-      const article = await capturePage(tabId, address, config);
+      const article = await capturePage(tabId, address, config, debug);
       if (!pageUpdated && config.updatedSelector) {
+        phase = "update";
         pageUpdated = await readPageUpdate(tabId, address, config.updatedSelector);
+        debug("update", {found: Boolean(pageUpdated)});
       }
       const current = await chrome.tabs.get(tabId);
       if (current.url !== address || checkGeneration.get(tabId) !== generation) return;
+      phase = "capture";
       const result = await sendShared(config, "/api/v1/extension/capture", {
         ...article, number, updated_at: pageUpdated, url: articleSourceURL(config.template, address, number),
       });
@@ -169,7 +183,9 @@ async function check(tabId, address) {
         historical: "本文を履歴に保存しました",
         unverified_update: "更新日時を確認できないため保存済みの版を保持しました",
       }[result.status] || "Local KBの登録結果を確認してください";
+      debug("capture", {status: state});
     } else if (config.autoQueue !== false && needsArticle) {
+      phase = "queue";
       await show(tabId, state, "", number);
       if (checkGeneration.get(tabId) !== generation) return;
       const result = config.queueToken ? await sendShared(config, "/api/v1/queue", {
@@ -181,15 +197,18 @@ async function check(tabId, address) {
         refresh_queued: "update_queued", refresh_pending: "update_queued",
         not_comparable: "update_unknown",
       }[result.status] || "error";
+      debug("queue", {status: state});
     }
     if (!detail && data.item) detail = "保存版のKB更新 " + (data.item.updated_at || data.item.updated_raw || "不明");
   } catch (error) {
+    debug("error", {phase, httpStatus: error?.httpStatus});
     state = "error";
     detail = error.message || "Local KBへの接続先、ページのアクセス許可、連携設定を確認してください";
   }
   const current = await chrome.tabs.get(tabId).catch(() => null);
   if (current?.url === address && checkGeneration.get(tabId) === generation) {
-    await show(tabId, state, detail, number);
+    debug("done", {status: state});
+    await Promise.allSettled([saveTrace(), show(tabId, state, detail, number)]);
   }
 }
 
@@ -208,7 +227,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
 });
 chrome.tabs.onRemoved.addListener(id => {
   checkGeneration.delete(id);
-  void chrome.storage.session.remove("kb-status-" + id);
+  void chrome.storage.session.remove(["kb-status-" + id, "kb-debug-" + id]);
 });
 
 async function refreshOpenTabs() {
@@ -221,5 +240,10 @@ chrome.runtime.onInstalled.addListener(() => void refreshOpenTabs());
 chrome.runtime.onStartup.addListener(() => void refreshOpenTabs());
 chrome.permissions.onRemoved.addListener(() => void refreshOpenTabs());
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === "local" && changes.config) void refreshOpenTabs();
+  if (area !== "local" || !changes.config) return;
+  if (changes.config.oldValue?.debug && !changes.config.newValue?.debug) {
+    void chrome.storage.session.get(null).then(items =>
+      chrome.storage.session.remove(Object.keys(items).filter(key => key.startsWith("kb-debug-"))));
+  }
+  void refreshOpenTabs();
 });

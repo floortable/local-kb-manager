@@ -14,11 +14,14 @@
     <option value="body">タイトルと本文も直接登録</option>
   </select></label></p>
   <p><label>本文のCSSセレクター（本文モードで必須）<br><input name="bodySelector" size="65" placeholder="article"></label></p>
+  <p><label>本文内で除外する要素のCSSセレクター（任意）<br><input name="excludeSelector" size="65" placeholder=".article-toolbar, .feedback"></label></p>
   <p><label>製品名のCSSセレクター（任意、一要素につき一製品）<br><input name="productsSelector" size="65" placeholder=".article-product"></label></p>
   <p><label>ページの更新日時を示すCSSセレクター（再取得を有効にする場合）<br><input name="updatedSelector" size="65" placeholder="time[data-kb-updated]"></label></p>
   <p><label>ローカル追記先（共有キューを使わない場合）<br><input name="queue" size="65" placeholder="/path/to/queue.txt"></label></p>
   <p><label><input type="checkbox" name="enabled"> 閲覧中のKBを自動確認する</label></p>
   <p><label><input type="checkbox" name="autoQueue"> 未取得または更新ありの場合に自動で連携する</label></p>
+  <p><label><input type="checkbox" name="debug"> デバッグモードを有効にする</label><br>
+  <small>照会・本文抽出・送信の結果をポップアップに表示します。本文、URL、トークンは記録しません。</small></p>
   <button>保存</button>
 </form>
 <p id="message" role="status"></p>

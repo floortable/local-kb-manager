@@ -8,7 +8,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 DIRECTORY = Path(os.environ.get("VKI_EXTENSION_DIR", Path(__file__).resolve().parents[2] / "chrome-extension"))
 DOWNLOAD = "/downloads/local-kb-queue.zip"
 FILES = (
-    "manifest.json", "background.js", "icons.mjs", "match.mjs", "native_host.py",
+    "manifest.json", "background.js", "capture-page.mjs", "icons.mjs", "match.mjs", "native_host.py",
     "options.html", "options.js", "popup.css", "popup.html", "popup.js",
 )
 

@@ -4,7 +4,19 @@ const number = document.querySelector("#number");
 const status = document.querySelector("#status");
 const detail = document.querySelector("#detail");
 const refresh = document.querySelector("#refresh");
+const {config} = await chrome.storage.local.get("config");
 const [tab] = await chrome.tabs.query({active: true, currentWindow: true});
+
+const localKB = document.querySelector("#local-kb");
+try {
+  const server = new URL(config?.server);
+  if (["http:", "https:"].includes(server.protocol) && !server.username && !server.password) {
+    localKB.href = new URL("/", server);
+    localKB.hidden = false;
+  }
+} catch {
+  // The link appears when the connection has been configured.
+}
 
 function display(value) {
   number.textContent = value?.number ? "KB " + value.number : "Local KB Queue";
@@ -17,13 +29,33 @@ if (tab?.id == null) {
   display({state: "inactive"});
 } else {
   const key = "kb-status-" + tab.id;
+  const traceKey = "kb-debug-" + tab.id;
+  const debug = document.querySelector("#debug");
+  const trace = document.querySelector("#trace");
+  debug.hidden = config?.debug !== true;
+  const displayTrace = value => {
+    trace.value = value ? JSON.stringify(value, null, 2) : "再確認すると診断結果が表示されます。";
+    document.querySelector("#copy-trace").disabled = !value;
+  };
   const refreshStatus = () => {
     void chrome.runtime.sendMessage({type: "refresh", tabId: tab.id}).catch(() => {});
   };
   chrome.storage.session.onChanged.addListener(changes => {
     if (changes[key]) display(changes[key].newValue);
+    if (!debug.hidden && changes[traceKey]) displayTrace(changes[traceKey].newValue);
   });
-  display((await chrome.storage.session.get(key))[key]);
+  const session = await chrome.storage.session.get(debug.hidden ? key : [key, traceKey]);
+  display(session[key]);
+  if (!debug.hidden) displayTrace(session[traceKey]);
+  document.querySelector("#copy-trace").addEventListener("click", async event => {
+    const button = event.currentTarget;
+    try {
+      await navigator.clipboard.writeText(trace.value);
+      button.textContent = "コピー済み";
+    } catch {
+      trace.select();
+    }
+  });
   refresh.addEventListener("click", refreshStatus);
   refreshStatus();
 }
@@ -45,7 +77,6 @@ async function checkRelease() {
   const download = document.querySelector("#download");
   const installed = chrome.runtime.getManifest().version;
   version.textContent = "インストール済み " + installed;
-  const {config} = await chrome.storage.local.get("config");
   if (!config?.server) return;
   try {
     const server = new URL(config.server);

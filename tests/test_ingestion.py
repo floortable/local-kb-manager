@@ -42,7 +42,8 @@ class ImportTest(unittest.TestCase):
         peer = "192.0.2.5"
         self.assertEqual(capture_article(self.db, request, peer, None), "initial")
         self.assertEqual(capture_article(self.db, request, peer, None), "unchanged")
-        revised = {**request, "body": "Current article revision", "products": None,
+        revised = {**request, "body": "Issue/Introduction\nCurrent article revision\nResolution\nExample action",
+                   "products": None,
                    "nickname": "別の表示名", "updated_at": "2026-01-02T10:00:00Z"}
         self.assertEqual(capture_article(self.db, revised, peer, None), "updated")
         self.assertEqual(capture_article(self.db, request, peer, None), "stale")
@@ -55,6 +56,8 @@ class ImportTest(unittest.TestCase):
         self.assertEqual(self.count("import_files"), 0)
         self.assertEqual(overview(self.db)["sources"]["chrome_matched"], 1)
         self.assertEqual(article(self.db, "101")["products"], ["Example Platform"])
+        self.assertEqual([item["heading"] for item in article(self.db, "101")["sections"]],
+                         ["Issue/Introduction", "Resolution"])
         save_nickname(self.db, peer, "管理者の名前")
         notices = recent_sources(self.db)["items"]
         self.assertEqual([note["status"] for note in notices],
