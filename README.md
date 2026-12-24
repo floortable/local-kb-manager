@@ -258,6 +258,8 @@ python3 chrome-extension/native_host.py --install <拡張機能ID>
 
 ### 取り込み済み一覧API
 
+[取り込み済みKB一覧APIの使い方](docs/INVENTORY_API.md)に、ページ送り・番号照会・更新比較のコマンドとJSON例をまとめています。
+
 `GET /api/v1/inventory` は、現行版のKB番号・更新日時・取得日時をKB番号順（文字列順）で返します。既定100件、最大500件です。`next_after` が返ったら、次のリクエストに `after` として指定します。`?number=123` を指定すると、その番号の取り込み済み状態と、該当する場合は同じメタデータを返します。KB側の更新日時は `updated_raw` に原値、タイムゾーンが確定している場合は `updated_at` にUTC値を返します。
 
 番号を指定した応答には、`status` として `imported`、`missing`、`queued`、`update_available`、`update_queued`、`update_unknown` のいずれかが含まれます。更新の比較には、`number` と一緒にページ上の更新日時を `source_updated` で指定します。この照会はキューへ追記しません。
