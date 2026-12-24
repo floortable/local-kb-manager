@@ -97,10 +97,62 @@ async function dashboardContents(root) {
   }, "取り込み履歴はまだありません。"));
   root.append(grid, element("p", "最終ファイル確認 " + (metrics.last_file_check || "未確認"), "meta"));
   if (issues.length) root.append(issuePanel(issues));
+  root.append(extensionPanel());
   root.append(sourcePanel(sources));
   const columns = element("div", null, "dashboard-columns");
   columns.append(productPanel(products), activity);
   root.append(columns);
+}
+
+function extensionPanel() {
+  const section = panel("Chrome拡張機能");
+  section.classList.add("extension-panel");
+  const actions = element("div", null, "extension-actions");
+  const download = link("拡張機能をダウンロード（ZIP）", "/downloads/local-kb-queue.zip");
+  download.classList.add("download-button");
+  const version = element("span", "", "meta");
+  actions.append(download, version);
+  const help = element("details", null, "extension-help");
+  const instructions = element("ol");
+  for (const step of [
+    "ZIPをWindows PCの固定の場所に展開します。",
+    "Chromeで chrome://extensions/ を開き、デベロッパー モードをオンにします。",
+    "「パッケージ化されていない拡張機能を読み込む」から、manifest.json がある chrome-extension フォルダを選びます。",
+    "フクロウのアイコンから「設定」を開き、対象URLテンプレート（KB番号を {id} に置換）、このLocal KBのURL、共有キューのトークンを設定します。",
+    "自動確認と自動依頼を有効にして保存し、Chromeが示すサイトへのアクセスを許可します。",
+  ]) instructions.append(element("li", step));
+  help.append(element("summary", "Windowsでのインストール・更新方法"), instructions,
+    element("p", "共有キューのトークンはLocal KBの管理者から受け取ってください。Windowsではローカルヘルパーの登録は不要です。", "meta"),
+    element("h3", "インストール済みの拡張機能を更新する"),
+    element("p", "新しいZIPを展開し、現在Chromeに読み込ませている同じ chrome-extension フォルダへ上書きします。chrome://extensions/ で Local KB Queue を再読み込みすると、同じ設定を引き継げます。"));
+  const icons = element("details", null, "extension-help");
+  const legend = element("ul", null, "extension-legend");
+  icons.append(element("summary", "アイコンの意味"), legend);
+  section.append(actions, help, icons);
+  void api("extension").then(info => {
+    version.textContent = "配布バージョン " + info.version;
+  }).catch(() => {
+    version.textContent = "配布版を確認できません。";
+  });
+  void import("/extension-icons.mjs").then(({drawIcon, states}) => {
+    for (const [state, {mark, label}] of Object.entries(states)) {
+      const item = element("li");
+      if (typeof OffscreenCanvas !== "undefined") {
+        const canvas = element("canvas");
+        canvas.width = canvas.height = 24;
+        canvas.setAttribute("aria-hidden", "true");
+        canvas.getContext("2d").putImageData(drawIcon(state, 24), 0, 0);
+        item.append(canvas);
+      } else {
+        item.append(element("span", mark || "–"));
+      }
+      item.append(element("span", label));
+      legend.append(item);
+    }
+  }).catch(() => {
+    legend.append(element("li", "アイコン一覧を読み込めませんでした。"));
+  });
+  return section;
 }
 
 function sourcePanel(sources) {

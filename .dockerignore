@@ -1,3 +1,10 @@
 **
 !backend/
 !backend/**
+!chrome-extension/
+!chrome-extension/*.css
+!chrome-extension/*.html
+!chrome-extension/*.js
+!chrome-extension/*.mjs
+!chrome-extension/manifest.json
+!chrome-extension/native_host.py

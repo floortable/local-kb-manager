@@ -12,6 +12,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
 
+from . import extension
 from .importer import now, scan
 from .queue import enqueue, prune_imported, queue_status
 from .search import search
@@ -96,6 +97,7 @@ class HealthHandler(BaseHTTPRequestHandler):
         route = urlsplit(self.path)
         path = route.path
         content_type = "application/json"
+        attachment = None
         article_path = re.fullmatch(r"/api/v1/articles/([0-9]{1,32})", path)
         if path in {"/", "/app.js", "/app.css"}:
             filename, content_type = {
@@ -104,6 +106,20 @@ class HealthHandler(BaseHTTPRequestHandler):
                 "/app.css": ("app.css", "text/css; charset=utf-8"),
             }[path]
             code, body = 200, (STATIC / filename).read_bytes()
+        elif path in {"/api/v1/extension", extension.DOWNLOAD, "/extension-icons.mjs"}:
+            try:
+                if path == extension.DOWNLOAD:
+                    body = extension.extension_zip()
+                    content_type = "application/zip"
+                    attachment = 'attachment; filename="local-kb-queue.zip"'
+                elif path == "/extension-icons.mjs":
+                    body = (extension.DIRECTORY / "icons.mjs").read_bytes()
+                    content_type = "text/javascript; charset=utf-8"
+                else:
+                    body = json.dumps(extension.release_info()).encode()
+                code = 200
+            except (OSError, ValueError, KeyError):
+                code, body = 503, b'{"error":"extension_unavailable"}'
         elif path == "/healthz":
             code, body = 200, b'{"status":"ok"}'
         elif path == "/readyz":
@@ -162,6 +178,8 @@ class HealthHandler(BaseHTTPRequestHandler):
             code, body = 404, b'{"status":"not_found"}'
         self.send_response(code)
         self.send_header("Content-Type", content_type)
+        if attachment:
+            self.send_header("Content-Disposition", attachment)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")

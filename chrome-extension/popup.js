@@ -28,3 +28,40 @@ if (tab?.id == null) {
   refreshStatus();
 }
 document.querySelector("#settings").addEventListener("click", () => chrome.runtime.openOptionsPage());
+
+function newer(candidate, installed) {
+  if (typeof candidate !== "string" || !/^\d{1,5}(?:\.\d{1,5}){0,3}$/.test(candidate)) return false;
+  const a = candidate.split(".").map(Number);
+  const b = installed.split(".").map(Number);
+  for (let i = 0; i < 4; i++) {
+    const difference = (a[i] || 0) - (b[i] || 0);
+    if (difference) return difference > 0;
+  }
+  return false;
+}
+
+async function checkRelease() {
+  const version = document.querySelector("#version");
+  const download = document.querySelector("#download");
+  const installed = chrome.runtime.getManifest().version;
+  version.textContent = "インストール済み " + installed;
+  const {config} = await chrome.storage.local.get("config");
+  if (!config?.server) return;
+  try {
+    const server = new URL(config.server);
+    const response = await fetch(new URL("/api/v1/extension", server), {
+      cache: "no-store", redirect: "error", signal: AbortSignal.timeout(3000),
+    });
+    if (!response.ok) throw new Error("Version check failed");
+    const {version: available} = await response.json();
+    if (newer(available, installed)) {
+      version.textContent += " · 新しい版 " + available;
+      download.href = new URL("/downloads/local-kb-queue.zip", server);
+      download.hidden = false;
+    }
+  } catch {
+    version.textContent += " · 配布版を確認できません";
+  }
+}
+
+void checkRelease();

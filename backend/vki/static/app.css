@@ -50,6 +50,16 @@ article h2 { margin-top: .25rem; }
 .product-more label { margin: .55rem 0 .75rem; }
 .source-admin form { margin: .65rem 0; }
 .notice-row { overflow-wrap: anywhere; padding: .3rem 0; }
+.extension-panel { border-top: 3px solid #7665cf; }
+.extension-panel h2 { margin: .2rem 0 .7rem; }
+.extension-actions { display: flex; align-items: center; gap: .6rem 1rem; flex-wrap: wrap; }
+.download-button { padding: .45rem .8rem; border-radius: .4rem; background: #075b80; color: #fff; text-decoration: none; font-weight: 650; }
+.download-button:hover { background: #124661; }
+.extension-help { margin-top: .75rem; }
+.extension-help summary { color: #075b80; }
+.extension-legend { display: grid; gap: .45rem .8rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); list-style: none; padding: 0; }
+.extension-legend li { display: flex; gap: .45rem; align-items: center; margin: 0; }
+.extension-legend canvas { flex: none; }
 .kb-search { display: block; padding: 1rem 1.15rem; border-top: 3px solid #267c97; }
 .search-primary { display: flex; align-items: end; gap: .7rem; }
 .search-primary .wide { min-width: 0; font-weight: 650; }
