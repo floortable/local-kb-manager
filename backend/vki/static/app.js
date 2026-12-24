@@ -3,6 +3,14 @@
 const view = document.querySelector("#view");
 const kinds = {initial: "初回取得", content: "内容変更", metadata: "取得・メタデータ更新"};
 const states = {confirmed: "添付あり", unreported: "記載なし（未確認）", partial: "解析不完全"};
+const importErrors = {
+  unsuccessful_scrape: "取得・解析が成功していません",
+  invalid_article: "記事番号・タイトル・本文・URLを確認してください",
+  invalid_products: "製品の形式が不正です",
+  suspected_fallback: "本文がログイン画面やエラー応答の可能性があります",
+  invalid_json: "JSONを解析できません",
+  unreadable_file: "ファイルを読み取れません",
+};
 let navigation = 0;
 
 function element(tag, text, className) {
@@ -52,7 +60,7 @@ async function api(path, signal) {
 
 async function overviewScreen(root) {
   root.append(element("h1", "ダッシュボード"));
-  const {metrics, recent, products} = await api("overview");
+  const {metrics, recent, products, import_issues: issues} = await api("overview");
   const grid = element("div", null, "grid");
   for (const [key, label] of Object.entries({
     articles: "登録KB", versions: "保存済みの版", changes: "内容変更",
@@ -60,21 +68,104 @@ async function overviewScreen(root) {
   })) {
     const card = element("div", label, "metric");
     card.append(element("strong", metrics[key].toLocaleString("ja-JP")));
+    if (key === "files_with_errors" && issues.length) {
+      card.classList.add("metric-alert");
+      const open = element("button", "要対応の一覧へ", "text-button");
+      open.addEventListener("click", () => {
+        const section = root.querySelector("#import-issues");
+        section.focus({preventScroll: true});
+        section.scrollIntoView({block: "start"});
+      });
+      card.append(open);
+    }
     grid.append(card);
   }
   const activity = panel("最近の取り込み");
+  activity.classList.add("dashboard-activity");
   activity.append(listing(recent, item => {
     const row = element("span");
     row.append(articleLink(item.article_number, "KB " + item.article_number + " · " + item.title, item.version_id),
       element("span", " · " + kinds[item.kind] + " · 取込 " + item.ingested_at, "meta"));
     return row;
   }, "取り込み履歴はまだありません。"));
-  const byProduct = panel("製品別の登録KB");
-  byProduct.append(listing(products, item =>
-    link(item.name + " · " + item.articles + "件", "#search?" + new URLSearchParams({product: item.name})),
-  "製品データはまだありません。"));
-  root.append(grid, element("p", "最終ファイル確認 " + (metrics.last_file_check || "未確認"), "meta"),
-    activity, byProduct);
+  root.append(grid, element("p", "最終ファイル確認 " + (metrics.last_file_check || "未確認"), "meta"));
+  if (issues.length) root.append(issuePanel(issues));
+  const columns = element("div", null, "dashboard-columns");
+  columns.append(productPanel(products), activity);
+  root.append(columns);
+}
+
+function issuePanel(issues) {
+  const section = panel("要対応の入力ファイル");
+  section.id = "import-issues";
+  section.tabIndex = -1;
+  const renderIssue = issue => {
+    const row = element("div", null, "issue-row");
+    const number = issue.article_number ? "KB " + issue.article_number : "KB番号不明";
+    const label = issue.has_article ? articleLink(issue.article_number, number) : element("strong", number);
+    row.append(label, element("span", importErrors[issue.error] || issue.error),
+      element("span", issue.filename, "meta"));
+    return row;
+  };
+  const renderList = items => {
+    const list = listing(items, renderIssue, "");
+    list.classList.add("issue-list");
+    return list;
+  };
+  section.append(renderList(issues.slice(0, 8)));
+  if (issues.length > 8) {
+    const more = element("details");
+    more.append(element("summary", "残り " + (issues.length - 8) + "件を表示"), renderList(issues.slice(8)));
+    section.append(more);
+  }
+  return section;
+}
+
+function productPanel(products) {
+  const section = panel("製品別の登録KB");
+  if (!products.length) {
+    section.append(element("p", "製品データはまだありません。", "meta"));
+    return section;
+  }
+  const max = products[0].articles;
+  const renderProducts = items => {
+    const list = listing(items, item => {
+      const row = element("div", null, "product-row");
+      const label = link(item.name, "#search?" + new URLSearchParams({product: item.name}));
+      const bar = element("meter");
+      bar.min = 0;
+      bar.max = max;
+      bar.value = item.articles;
+      bar.setAttribute("aria-hidden", "true");
+      row.append(label, element("strong", item.articles.toLocaleString("ja-JP") + "件"), bar);
+      return row;
+    }, "一致する製品がありません。");
+    list.classList.add("product-list");
+    return list;
+  };
+  const top = 6;
+  const leading = renderProducts(products.slice(0, top));
+  section.append(leading);
+  if (products.length > top) {
+    const more = element("details", null, "product-more");
+    const label = element("label", "製品名で絞り込み");
+    const input = element("input");
+    input.type = "search";
+    label.append(input);
+    const results = element("div");
+    results.append(renderProducts(products));
+    input.addEventListener("input", () => {
+      const query = input.value.trim().toLocaleLowerCase();
+      results.replaceChildren(renderProducts(products.filter(item => item.name.toLocaleLowerCase().includes(query))));
+    });
+    more.append(element("summary", "全 " + products.length + " 製品を表示"), label, results);
+    more.addEventListener("toggle", () => {
+      leading.hidden = more.open;
+      more.querySelector("summary").textContent = more.open ? "上位6製品に戻す" : "全 " + products.length + " 製品を表示";
+    });
+    section.append(more);
+  }
+  return section;
 }
 
 function field(form, name, text, params, options) {

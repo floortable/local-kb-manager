@@ -20,6 +20,7 @@ class ImportTest(unittest.TestCase):
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA foreign_keys=ON")
         self.db.executescript((ROOT / "backend/vki/001.sql").read_text())
+        self.db.executescript((ROOT / "backend/vki/005.sql").read_text())
         self.addCleanup(self.db.close)
 
     def count(self, table):
@@ -153,7 +154,12 @@ class ImportTest(unittest.TestCase):
             corrected.write_text(json.dumps(record))
             moved.write_text(json.dumps({**record, "articleNumber": "102"}))
             scan(self.db, root, None)
-            self.assertEqual(overview(self.db)["metrics"]["files_with_errors"], 2)
+            dashboard = overview(self.db)
+            self.assertEqual(dashboard["metrics"]["files_with_errors"], 2)
+            self.assertCountEqual(
+                [(item["article_number"], item["filename"], item["error"]) for item in dashboard["import_issues"]],
+                [("101", "corrected.json", "unsuccessful_scrape"), ("102", "moved.json", "unsuccessful_scrape")],
+            )
             corrected.write_text(json.dumps({**record, "status": "ok", "parsed": True}))
             moved.rename(root / "moved.off")
             scan(self.db, root, None)
@@ -161,6 +167,7 @@ class ImportTest(unittest.TestCase):
             self.assertEqual(metrics["files_with_errors"], 0)
             self.assertEqual(metrics["failed_fetches"], 2)
             self.assertEqual(metrics["articles"], 1)
+            self.assertEqual(overview(self.db)["import_issues"], [])
 
     def test_history_restore_and_late_arrival(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -47,7 +47,13 @@ def overview(db):
         FROM articles a JOIN article_products p ON p.version_id=a.current_version_id
         WHERE p.origin='official' GROUP BY p.product_name ORDER BY articles DESC, name
     """)
-    return {"metrics": metrics, "recent": recent, "products": products}
+    issues = rows(db, """
+        SELECT f.article_number, f.path AS filename, f.error, f.checked_at,
+               a.current_version_id IS NOT NULL AS has_article
+        FROM import_files f LEFT JOIN articles a ON a.article_number=f.article_number
+        WHERE f.error IS NOT NULL ORDER BY f.checked_at DESC, f.path
+    """)
+    return {"metrics": metrics, "recent": recent, "products": products, "import_issues": issues}
 
 
 def article(db, number, version_id=None):

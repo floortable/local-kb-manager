@@ -261,8 +261,8 @@ def scan(db, root, zone, *, archive=False):
         with db:
             db.execute("BEGIN IMMEDIATE")
             ingest(db, path, raw, record, raw_hash, zone)
-            event = db.execute("SELECT error FROM fetch_events WHERE raw_hash=?", (raw_hash,)).fetchone()
-            mark(db, path, file_hash, event["error"])
+            event = db.execute("SELECT error,article_number FROM fetch_events WHERE raw_hash=?", (raw_hash,)).fetchone()
+            mark(db, path, file_hash, event["error"], event["article_number"])
         if event["error"] is None:
             try_archive(root / path, archive_dir, file_hash)
     clear_missing_errors(db, root)
@@ -280,7 +280,8 @@ def clear_missing_errors(db, root):
             db.executemany("DELETE FROM import_files WHERE path=? AND error IS NOT NULL", missing)
 
 
-def mark(db, path, file_hash, error):
-    db.execute("INSERT INTO import_files VALUES(?,?,?,?) ON CONFLICT(path) DO UPDATE SET "
-               "file_hash=excluded.file_hash,checked_at=excluded.checked_at,error=excluded.error",
-               (path, file_hash, now(), error))
+def mark(db, path, file_hash, error, article_number=None):
+    db.execute("INSERT INTO import_files(path,file_hash,checked_at,error,article_number) VALUES(?,?,?,?,?) "
+               "ON CONFLICT(path) DO UPDATE SET file_hash=excluded.file_hash,checked_at=excluded.checked_at,"
+               "error=excluded.error,article_number=excluded.article_number",
+               (path, file_hash, now(), error, article_number))
