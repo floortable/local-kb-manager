@@ -90,23 +90,23 @@ function homeContents(root, {metrics, recent, products, import_issues: issues, s
     }
     grid.append(card);
   }
-  const activity = panel("最近の取り込み");
+  const activity = panel("更新が新しいKB");
   activity.classList.add("dashboard-activity");
   const activityItem = item => {
     const row = element("div", null, "activity-row");
     const meta = element("div", null, "activity-meta");
-    const time = element("time", formatTime(item.ingested_at));
-    time.dateTime = item.ingested_at;
-    time.title = item.ingested_at;
-    meta.append(element("span", "KB " + item.article_number, "kb-id"),
-      element("span", kinds[item.kind], "activity-kind"), time);
+    const time = element("time", "KB更新 " + (item.updated_raw || (item.updated_at ? formatTime(item.updated_at) : "不明")));
+    if (item.updated_at) time.dateTime = item.updated_at;
+    meta.append(element("span", "KB " + item.article_number, "kb-id"));
+    if (kinds[item.kind]) meta.append(element("span", kinds[item.kind], "activity-kind"));
+    meta.append(time);
     row.append(articleLink(item.article_number, item.title, item.version_id), meta);
     return row;
   };
-  activity.append(listing(recent.slice(0, 6), activityItem, "取り込み履歴はまだありません。"));
+  activity.append(listing(recent.slice(0, 6), activityItem, "登録済みのKBはありません。"));
   if (recent.length > 6) {
     const more = element("details", null, "activity-more");
-    more.append(element("summary", "以前の取り込みを表示"), listing(recent.slice(6), activityItem, ""));
+    more.append(element("summary", "さらに表示"), listing(recent.slice(6), activityItem, ""));
     activity.append(more);
   }
   const lastCheck = element("p", "最終ファイル確認  " + formatTime(metrics.last_file_check), "meta scan-time");

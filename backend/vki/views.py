@@ -3,6 +3,7 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 
+from .search import KB_UPDATE_ORDER
 from .sources import chrome_pending_count, source_totals
 
 
@@ -50,13 +51,13 @@ def overview(db, queue_path=None):
                (SELECT max(checked_at) FROM import_files) AS last_file_check
     """).fetchone())
     metrics["chrome_pending"] = chrome_pending_count(db, queue_path) if queue_path is not None else 0
-    recent = rows(db, """
+    recent = rows(db, f"""
         SELECT a.article_number, v.title, v.public_id AS version_id, c.kind,
-               f.fetched_at, f.ingested_at
-        FROM article_changes c JOIN articles a ON a.id=c.article_id
-        JOIN article_versions v ON v.id=c.to_version_id
-        JOIN fetch_events f ON f.id=c.fetch_id
-        ORDER BY c.id DESC LIMIT 12
+               f.updated_raw, f.updated_at, f.fetched_at, f.ingested_at
+        FROM articles a JOIN article_versions v ON v.id=a.current_version_id
+        JOIN fetch_events f ON f.id=a.current_fetch_id
+        LEFT JOIN article_changes c ON c.fetch_id=f.id
+        ORDER BY {KB_UPDATE_ORDER} LIMIT 12
     """)
     products = rows(db, """
         SELECT p.product_name AS name, count(*) AS articles

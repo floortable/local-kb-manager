@@ -5,6 +5,22 @@ from uuid import uuid4
 from .normalize import fetched
 
 
+# Normalize comparable source dates for sorting without inventing a stored timezone.
+KB_UPDATE_ORDER = """
+    coalesce(
+        julianday(f.updated_at),
+        CASE
+            WHEN trim(f.updated_raw) GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*'
+                THEN julianday(trim(f.updated_raw))
+            WHEN trim(f.updated_raw) GLOB '[0-9][0-9]-[0-9][0-9]-[0-9][0-9][0-9][0-9] [0-9][0-9]:[0-9][0-9]'
+                THEN julianday(substr(trim(f.updated_raw), 7, 4) || '-' ||
+                    substr(trim(f.updated_raw), 1, 2) || '-' ||
+                    substr(trim(f.updated_raw), 4, 2) || substr(trim(f.updated_raw), 11))
+        END
+    ) DESC, f.fetched_at DESC, a.id DESC
+"""
+
+
 def quote_fts(value):
     return '"' + value.replace('"', '""') + '"'
 
@@ -97,7 +113,7 @@ def search(db, q="", mode="auto", product="", fetched_from="", fetched_to="",
         mode = "kb_id" if kb else "fulltext"
 
     joins, where, args = "", ["1=1"], []
-    order = "f.fetched_at DESC, a.id DESC"
+    order = KB_UPDATE_ORDER
     order_args = []
     if q and mode == "kb_id":
         if use_prefix and kb:
@@ -116,7 +132,6 @@ def search(db, q="", mode="auto", product="", fetched_from="", fetched_to="",
         if use_prefix and q[-1].isalnum():
             parts[-1] += "*"
         args.append(" AND ".join(parts))
-        order = "bm25(article_fts, 5, 1, 2), " + order
     elif q and mode == "substring":
         if len(q) >= 3:
             joins = "JOIN article_trigram ON article_trigram.rowid=a.id"

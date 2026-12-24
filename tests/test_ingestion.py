@@ -115,6 +115,32 @@ class ImportTest(unittest.TestCase):
         self.assertEqual(search(self.db, product="plus")["total_items"], 3)
         self.assertEqual(search(self.db, "missing")["total_pages"], 0)
 
+    def test_search_and_top_order_by_source_update_before_fetch_time(self):
+        self.db.executescript((ROOT / "backend/vki/002.sql").read_text())
+        self.db.executescript((ROOT / "backend/vki/008.sql").read_text())
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for number, fetched_at, updated in (
+                ("110", "2026-01-01T01:00:00Z", "12-31-2025 10:00"),
+                ("120", "2026-01-02T01:00:00Z", "01-01-2026 09:00"),
+                ("130", "2026-01-03T01:00:00Z", "12-30-2025 08:00"),
+                ("140", "2026-01-04T01:00:00Z", ""),
+            ):
+                record = {"articleNumber": number, "title": "Shared keyword", "url": "https://example.org/kb",
+                          "products": [], "status": "ok", "parsed": True, "body": "Example",
+                          "fetchedAt": fetched_at, "updatedTime": updated}
+                (root / f"{number}.json").write_text(json.dumps(record))
+            scan(self.db, root, None)
+            record.update(articleNumber="120", fetchedAt="2026-01-05T01:00:00Z",
+                          updatedTime="01-02-2026 09:00")
+            (root / "120.json").write_text(json.dumps(record))
+            scan(self.db, root, None)
+        expected = ["120", "110", "130", "140"]
+        self.assertEqual([row["article_number"] for row in search(self.db, "keyword")["items"]], expected)
+        recent = overview(self.db)["recent"]
+        self.assertEqual([row["article_number"] for row in recent], expected)
+        self.assertEqual(recent[0]["updated_raw"], "01-02-2026 09:00")
+
     def test_duplicate_local_import(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
