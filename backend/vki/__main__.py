@@ -16,7 +16,7 @@ from .search import search
 from .views import article, overview
 
 DB = Path(os.environ.get("VKI_DB", "data/database/vki.sqlite3"))
-SCHEMA = 2
+SCHEMA = 3
 STATIC = Path(__file__).with_name("static")
 
 

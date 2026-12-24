@@ -27,11 +27,23 @@ def prepare(data):
     record = json.loads(data.decode("utf-8-sig"))
     if not isinstance(record, dict):
         raise ValueError("Expected an object")
-    return record, digest(canonical(record).encode())
+    identity = record
+    if "status" in record and record_status(record) == "ok" and record.get("parsed") is True:
+        # Match the legacy spelling for event identity while preserving the raw JSON.
+        # This also separates accepted records from their old lowercase rejection.
+        identity = {key: value for key, value in record.items() if key != "status"}
+        identity["Status"] = "ok"
+    return record, digest(canonical(identity).encode())
+
+
+def record_status(record):
+    if "status" in record and "Status" in record and record["status"] != record["Status"]:
+        return None
+    return record.get("status", record.get("Status"))
 
 
 def validate(record, number):
-    if record.get("Status") != "ok" or record.get("parsed") is not True:
+    if record_status(record) != "ok" or record.get("parsed") is not True:
         return "unsuccessful_scrape"
     title, body, url = (field(record, key) for key in ("title", "body", "url"))
     products = record.get("products")
@@ -141,7 +153,7 @@ def ingest(db, path, raw, record, raw_hash, zone):
          raw.decode("utf-8-sig") if not error else None, acquired if not error else None, acquired_utc,
          first if not error else None, fetched(first), updated if not error else None,
          display_time(updated, zone), stamp,
-         record.get("Status") if record.get("Status") in ("ok", "error") else None,
+         record_status(record) if record_status(record) in ("ok", "error") else None,
          record.get("parsed") if type(record.get("parsed")) is bool else None, error),
     ).lastrowid
     if error:

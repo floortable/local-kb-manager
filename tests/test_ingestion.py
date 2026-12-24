@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from vki.importer import archive_file, scan
-from vki.normalize import digest
+from vki.normalize import canonical, digest
 from vki.search import search
 from vki.views import article, overview
 
@@ -106,6 +106,30 @@ class ImportTest(unittest.TestCase):
             self.assertFalse(source.exists())
             self.assertEqual(self.count("fetch_events"), 1)
             self.assertEqual(len(list((root / "Archive").iterdir())), 1)
+
+    def test_lowercase_status_retries_previous_rejection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "article.json"
+            record = {"articleNumber": "101", "title": "Example", "url": "https://example.org/101",
+                      "products": [], "status": "ok", "parsed": True, "body": "Example body",
+                      "firstFetchedAt": "2026-01-01T00:00:00Z"}
+            path.write_text(json.dumps(record))
+            old_hash = digest(canonical(record).encode())
+            with patch("vki.importer.record_status", return_value=None):
+                scan(self.db, root, None)
+            self.assertEqual(self.db.execute("SELECT raw_hash FROM fetch_events").fetchone()[0], old_hash)
+            self.assertEqual(self.count("articles"), 0)
+            self.db.executescript((ROOT / "backend/vki/003.sql").read_text())
+            scan(self.db, root, None)
+            self.assertEqual(self.count("articles"), 1)
+            success = self.db.execute("SELECT raw_json,first_fetched_at FROM fetch_events WHERE error IS NULL").fetchone()
+            self.assertEqual(json.loads(success["raw_json"]), record)
+            self.assertIsNotNone(success["first_fetched_at"])
+            path.write_text(json.dumps({**record, "Status": "error"}))
+            scan(self.db, root, None)
+            self.assertEqual(self.count("article_versions"), 1)
+            self.assertEqual(self.db.execute("SELECT count(*) FROM fetch_events WHERE error IS NOT NULL").fetchone()[0], 2)
 
     def test_history_restore_and_late_arrival(self):
         with tempfile.TemporaryDirectory() as directory:

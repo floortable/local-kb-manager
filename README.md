@@ -63,7 +63,7 @@ VKI_BASE_IMAGE=registry.example.org/library/python:3.13-slim
   "url": "https://example.org/kb/123",
   "products": ["Example Platform"],
   "body": "Issue\nThe service is unavailable.\n\nResolution\nCheck the service status.",
-  "Status": "ok",
+  "status": "ok",
   "parsed": true,
   "fetchedAt": "2026-01-02T03:04:00Z"
 }
@@ -173,7 +173,7 @@ PY
 
 | エラー | 確認する項目 |
 | --- | --- |
-| `unsuccessful_scrape` | `Status` が文字列の `"ok"` で、`parsed` がJSONの真偽値 `true` か確認します。キーの大文字・小文字と、文字列の `"true"` に注意してください。 |
+| `unsuccessful_scrape` | `status`（互換表記 `Status`）が文字列の `"ok"` で、`parsed` がJSONの真偽値 `true` か確認します。状態キーが両方ある場合は同じ値が必要です。 |
 | `invalid_article` | `articleNumber` が数字のみの文字列で、`title`・`body`・`url` が空でない文字列か確認します。 |
 | `invalid_products` | `products` が文字列の配列か確認します。製品情報が空なら `[]` を使います。 |
 | `suspected_fallback` | 本文にログイン画面やアクセス拒否の応答が混じっていないか確認します。 |
@@ -181,3 +181,5 @@ PY
 | `unreadable_file` | 実行UID/GIDの読み取り権限、ファイルサイズ上限の8 MiB、走査中にファイルが更新されていないかを確認します。 |
 
 修正済みのJSONは次回走査で取り込まれます。失敗履歴は監査用に残ります。失敗したファイルは自動アーカイブの対象外です。
+
+小文字の `status` を未対応の旧版で取り込んだ場合は、更新後に通常のCompose構成（アーカイブ使用時は同じ `-f` 指定）で `docker compose up -d --build` を実行してください。マイグレーション003により、入力フォルダに残っている `unsuccessful_scrape` のファイルを再判定します。以前の失敗履歴は保持するため、ダッシュボードの累計失敗件数は減りません。
