@@ -166,7 +166,14 @@ article h2 { margin-top: .25rem; }
 .filter-chips .filter-chip:hover { background: #dce8ff; }
 .filter-chips .text-button { color: var(--muted); padding-inline: .15rem; }
 .pagination a { border: 1px solid #c3d5df; border-radius: .35rem; padding: .25rem .65rem; background: #fff; }
-.result-status { margin: 1.05rem .15rem .65rem; font-size: .88rem; font-weight: 650; }
+.result-status { display: flex; align-items: center; gap: .55rem; min-height: 1.35rem; margin: 1.05rem .15rem .65rem; font-size: .88rem; font-weight: 650; }
+.search-progress {
+  flex: none; width: .95rem; height: .95rem; border-radius: 50%;
+  border: 2px solid #d4e1fa; border-top-color: var(--accent); border-right-color: var(--accent);
+  animation: search-spin .82s linear infinite;
+}
+@keyframes search-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .search-progress { animation: none; } }
 .search-result { padding: .85rem 1.1rem; }
 .search-result h2 { margin: .2rem 0 .45rem; font-size: 1.15rem; overflow-wrap: anywhere; }
 .result-summary { margin: .45rem 0; overflow-wrap: anywhere; }

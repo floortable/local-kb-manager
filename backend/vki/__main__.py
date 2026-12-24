@@ -23,11 +23,12 @@ from .importer import now, scan
 from .queue import enqueue, prune_imported, queue_status
 from .related import queue_related
 from .search import search
+from .semantic import watch_index
 from .sources import origin_metadata, recent_sources, record_notice, save_nickname
 from .views import article, inventory, overview
 
 DB = Path(os.environ.get("VKI_DB", "data/database/vki.sqlite3"))
-SCHEMA = 10
+SCHEMA = 11
 STATIC = Path(__file__).with_name("static")
 ANALYSIS_ROUTE = re.compile(r"/api/v1/articles/([0-9]{1,32})/(analysis-kit|analysis(?:/review)?)")
 CATEGORY_ROUTE = "/api/v1/analysis/categories"
@@ -189,6 +190,7 @@ class HealthHandler(BaseHTTPRequestHandler):
                             )
                     else:
                         result = search(db, **params)
+                        result["semantic_enabled"] = bool(os.environ.get("VKI_EMBEDDING_MODEL_DIR"))
                 code, body = ((200, json.dumps(result).encode()) if result is not None
                               else (404, b'{"error":"not_found"}'))
             except (ValueError, TypeError):
@@ -290,7 +292,7 @@ class HealthHandler(BaseHTTPRequestHandler):
 def main():
     logging.basicConfig(level=logging.INFO)
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=("migrate", "scan", "watch", "serve", "export-ids"))
+    parser.add_argument("command", choices=("migrate", "scan", "watch", "serve", "export-ids", "index"))
     parser.add_argument("--incoming", type=Path, default=Path("/data/incoming"))
     parser.add_argument("--archive", action="store_true", help="Move saved JSON to incoming/Archive")
     args = parser.parse_args()
@@ -305,6 +307,12 @@ def main():
     if args.command == "serve":
         with ThreadingHTTPServer(("0.0.0.0", 8080), HealthHandler) as server:
             server.serve_forever()
+        return
+    if args.command == "index":
+        with closing(connect()) as db:
+            if schema_version(db) != SCHEMA:
+                raise RuntimeError("Run migrate before indexing")
+            watch_index(db)
         return
     zone_name = os.environ.get("VKI_DISPLAY_TZ")
     zone = ZoneInfo(zone_name) if zone_name else None

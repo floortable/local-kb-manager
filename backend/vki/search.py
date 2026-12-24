@@ -1,9 +1,11 @@
+import json
 import re
 from datetime import date
 from string import ascii_lowercase, digits
 from uuid import uuid4
 
 from .normalize import fetched
+from .semantic import EMBEDDING_REVISION, MIN_SIMILARITY, SOURCE_KIND, SOURCE_REVISION, similarity_function
 
 
 # Normalize comparable source dates for sorting without inventing a stored timezone.
@@ -106,10 +108,30 @@ def short_literal_excerpt(text, query, start, end):
         text[match.end():right]) + ("…" if right < len(text) else "")
 
 
+def semantic_candidates(db, matching, args, similarity):
+    db.create_function("embedding_similarity", 1, similarity, deterministic=True)
+    return db.execute(f"""
+        WITH scores AS MATERIALIZED (
+            SELECT d.version_id, p.excerpt, p.position,
+                   embedding_similarity(p.vector) AS score
+            FROM search_passages p JOIN search_documents d ON d.id=p.document_id
+            JOIN (SELECT v.id {matching}) filtered ON filtered.id=d.version_id
+            WHERE d.source_kind=? AND d.source_revision=? AND d.embedding_revision=?
+        ), best AS (
+            SELECT *, row_number() OVER (
+                PARTITION BY version_id ORDER BY score DESC, position
+            ) AS passage_rank
+            FROM scores WHERE score>=?
+        )
+        SELECT version_id, excerpt FROM best WHERE passage_rank=1
+        ORDER BY score DESC, version_id DESC LIMIT 100
+    """, (*args, SOURCE_KIND, SOURCE_REVISION, EMBEDDING_REVISION, MIN_SIMILARITY)).fetchall()
+
+
 def search(db, q="", mode="auto", product="", fetched_from="", fetched_to="",
            updated_from="", updated_to="", attachment_state="", filename="", page="1", limit="50",
            prefix="0", updated_date_from="", updated_date_to=""):
-    if mode not in {"auto", "kb_id", "fulltext", "substring"}:
+    if mode not in {"auto", "kb_id", "fulltext", "substring", "hybrid"}:
         raise ValueError("Unknown mode")
     if prefix not in {"0", "1"}:
         raise ValueError("Invalid prefix option")
@@ -123,10 +145,26 @@ def search(db, q="", mode="auto", product="", fetched_from="", fetched_to="",
         raise ValueError("Invalid pagination")
     q = q.strip()
     kb = re.fullmatch(r"(?:KB\s*)?([0-9]{1,32})", q, re.IGNORECASE)
+    semantic_status = None
+    similarity = None
+    if mode == "hybrid":
+        if q and kb is None:
+            indexed = db.execute("""
+                SELECT 1 FROM search_documents WHERE source_kind=? AND source_revision=?
+                  AND embedding_revision=? LIMIT 1
+            """, (SOURCE_KIND, SOURCE_REVISION, EMBEDDING_REVISION)).fetchone()
+            similarity = similarity_function(q) if indexed else None
+            semantic_status = "active" if similarity else "unavailable"
+        if similarity is None:
+            mode = "auto"
     allow_approximate = mode == "auto" and bool(q) and kb is None
     if mode == "auto":
         mode = "kb_id" if kb else "fulltext"
 
+    if q and mode in {"fulltext", "hybrid"}:
+        parts = [quote_fts(part) for part in q.split()]
+        if use_prefix and q[-1].isalnum():
+            parts[-1] += "*"
     joins, where, args = "", ["1=1"], []
     order = KB_UPDATE_ORDER
     order_args = []
@@ -143,9 +181,6 @@ def search(db, q="", mode="auto", product="", fetched_from="", fetched_to="",
     elif q and mode == "fulltext":
         joins = "JOIN article_fts ON article_fts.rowid=a.id"
         where.append("article_fts MATCH ?")
-        parts = [quote_fts(part) for part in q.split()]
-        if use_prefix and q[-1].isalnum():
-            parts[-1] += "*"
         args.append(" AND ".join(parts))
     elif q and mode == "substring":
         if len(q) >= 3:
@@ -204,8 +239,49 @@ def search(db, q="", mode="auto", product="", fetched_from="", fetched_to="",
         JOIN fetch_events f ON f.id=a.current_fetch_id {joins}
         WHERE {' AND '.join(where)}
     """
-    total_items = db.execute("SELECT count(*) " + matching, args).fetchone()[0]
+    nonce = uuid4().hex
+    start, end = f"[hit-{nonce}]", f"[/hit-{nonce}]"
+    cte, cte_args = "", ()
     approximate = False
+    if mode == "hybrid":
+        candidates = semantic_candidates(db, matching, args, similarity)
+        keyword_query = " AND ".join(parts)
+        any_keyword = "SELECT 1 " + matching + """
+            AND a.id IN (SELECT rowid FROM article_fts WHERE article_fts MATCH ?) LIMIT 1
+        """
+        if not db.execute(any_keyword, (*args, keyword_query)).fetchone():
+            fallback = approximate_match(db, q, parts)
+            if fallback and db.execute(any_keyword, (*args, fallback)).fetchone():
+                keyword_query = fallback
+                approximate = True
+        cte = f"""
+            WITH eligible AS MATERIALIZED (SELECT a.id AS article_id, v.id AS version_id {matching}),
+            keyword AS MATERIALIZED (
+                SELECT e.version_id, bm25(article_fts) AS score,
+                       snippet(article_fts, 1, ?, ?, ' … ', 26) AS body_hit,
+                       highlight(article_fts, 0, ?, ?) AS title_hit
+                FROM article_fts JOIN eligible e ON e.article_id=article_fts.rowid
+                WHERE article_fts MATCH ?
+            ), lexical AS (
+                SELECT *, row_number() OVER (ORDER BY score, version_id DESC) AS rank FROM keyword
+            ), semantic AS (
+                SELECT json_extract(value,'$[0]') AS version_id,
+                       json_extract(value,'$[1]') AS excerpt, key+1 AS rank
+                FROM json_each(?)
+            ), hits AS (
+                SELECT version_id FROM lexical UNION SELECT version_id FROM semantic
+            )
+        """
+        cte_args = (*args, start, end, start, end, keyword_query,
+                    json.dumps(list(map(tuple, candidates))))
+        matching = """
+            FROM hits h JOIN article_versions v ON v.id=h.version_id
+            JOIN articles a ON a.id=v.article_id JOIN fetch_events f ON f.id=a.current_fetch_id
+            LEFT JOIN lexical l ON l.version_id=v.id LEFT JOIN semantic s ON s.version_id=v.id
+        """
+        args = []
+        order = "(coalesce(1.2/(60+l.rank), 0) + coalesce(1.0/(60+s.rank), 0)) DESC, " + order
+    total_items = db.execute(cte + "SELECT count(*) " + matching, (*cte_args, *args)).fetchone()[0]
     if total_items == 0 and allow_approximate:
         fallback = approximate_match(db, q, parts)
         if fallback:
@@ -214,27 +290,29 @@ def search(db, q="", mode="auto", product="", fetched_from="", fetched_to="",
             approximate = total_items > 0
     total_pages = (total_items + limit - 1) // limit
     page = min(page, max(1, total_pages))
-    nonce = uuid4().hex
-    start, end = f"[hit-{nonce}]", f"[/hit-{nonce}]"
     select_args = ()
     body_hit, title_hit, literal_body = "NULL", "NULL", "NULL"
+    semantic_excerpt = "NULL"
     if joins and mode == "fulltext":
         body_hit = "snippet(article_fts, 1, ?, ?, ' … ', 26)"
         title_hit = "highlight(article_fts, 0, ?, ?)"
         select_args = (start, end, start, end)
     elif q and mode == "substring":
         literal_body = "v.body_text"
+    elif mode == "hybrid":
+        body_hit, title_hit, semantic_excerpt = "l.body_hit", "l.title_hit", "s.excerpt"
     rows = db.execute(
-        "SELECT a.article_number, v.public_id AS version_id, v.title, v.url, "
+        cte + "SELECT a.article_number, v.public_id AS version_id, v.title, v.url, "
         "f.fetched_at, f.updated_at, f.updated_raw, v.attachment_state, "
         """coalesce((
             SELECT substr(s.text, 1, 360) FROM article_sections s
             WHERE s.version_id=v.id AND lower(s.heading) IN ('issue','introduction','issue/introduction','issue / introduction')
             AND length(trim(s.text)) > 0 ORDER BY s.position LIMIT 1
         ), substr(v.body_text, 1, 360)) AS summary, """
-        + f"{body_hit} AS body_hit, {title_hit} AS title_hit, {literal_body} AS literal_body "
+        + f"{body_hit} AS body_hit, {title_hit} AS title_hit, {literal_body} AS literal_body, "
+        + f"{semantic_excerpt} AS semantic_excerpt "
         + matching + f" ORDER BY {order} LIMIT ? OFFSET ?",
-        (*select_args, *args, *order_args, limit, (page - 1) * limit),
+        (*cte_args, *select_args, *args, *order_args, limit, (page - 1) * limit),
     )
     items = []
     for row in rows:
@@ -250,6 +328,9 @@ def search(db, q="", mode="auto", product="", fetched_from="", fetched_to="",
                                    item["title"], flags=re.IGNORECASE)
         item["body_match"] = highlighted_parts(excerpt, start, end)
         item["title_match"] = highlighted_parts(title_excerpt, start, end)
+        if item["semantic_excerpt"] is None:
+            item.pop("semantic_excerpt")
         items.append(item)
     return {"page": page, "limit": limit, "total_items": total_items, "total_pages": total_pages,
-            "has_more": page < total_pages, "approximate": approximate, "items": items}
+            "has_more": page < total_pages, "approximate": approximate, "items": items,
+            **({"semantic_status": semantic_status} if semantic_status else {})}

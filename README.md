@@ -54,7 +54,7 @@ VKI_BASE_IMAGE=registry.example.org/library/python:3.13-slim
 
 この場合は指定したベースイメージを `docker pull` で確認します。社内TLS検査や内部レジストリで証明書エラーが出る場合は、管理者から配布されたCAをDockerホストの信頼ストアに追加してください。[DockerのCA設定](https://docs.docker.com/engine/network/ca-certs/)
 
-`docker pull` が成功して `docker compose build` だけが失敗する場合は、`docker buildx ls` で使用中のビルダーを確認します。別コンテナや別ホストで動くビルダーには、そちらのプロキシ・CA設定も必要です。このアプリはビルド時のパッケージダウンロードを行わず、起動後もローカルファイルとSQLiteで動作します。
+`docker pull` が成功して `docker compose build` だけが失敗する場合は、`docker buildx ls` で使用中のビルダーを確認します。別コンテナや別ホストで動くビルダーには、そちらのプロキシ・CA設定も必要です。通常構成はビルド時のパッケージダウンロードを行いません。[意味検索の試作](#ローカル意味検索の試作)を有効にした場合は、ビルド時に推論ライブラリと公開モデルをダウンロードします。
 
 入力ディレクトリは `VKI_INCOMING_DIR`（既定 `./data/incoming`）、DBディレクトリは `VKI_DATABASE_DIR` で指定します。ホスト側の入力直下にある `*.json` を起動時と定期走査で検出します。走査間隔は `VKI_SCAN_SECONDS`（既定300秒）です。上書きの中間版をすべて残すには、版ごとに別のファイルを配置してください。
 
@@ -92,7 +92,7 @@ PYTHONPATH=backend python3 -m unittest discover -s tests -v
 
 各検索結果にはKB番号、タイトル、概要の抜粋を表示します。本文が一致した場合は、一致語を強調した前後の文章も表示します。添付情報と更新・取得日時は記事詳細で確認できます。
 
-検索結果とトップページの「更新が新しいKB」は、参照元のKB更新日時が新しい順です。更新日時が不明な記事は末尾に表示します。KB番号の前方一致検索では完全一致した番号を先頭に出します。
+通常の検索結果とトップページの「更新が新しいKB」は、参照元のKB更新日時が新しい順です。更新日時が不明な記事は末尾に表示します。KB番号の前方一致検索では完全一致した番号を先頭に出します。意味検索では、キーワードと意味の両方の関連度で並べます。
 
 詳細条件では製品名の一部で候補を絞り、チェックボックスで複数の製品を選べます。選択した製品のいずれかに該当するKBが表示されます。KB更新日は開始日・終了日のどちらか一方でも指定でき、指定した日を含めて検索します。日付は記事に記録された更新日が基準です。更新日が不明なKBは期間指定時の対象外になります。
 
@@ -103,7 +103,7 @@ curl -G http://127.0.0.1:8080/api/v1/search --data-urlencode 'q=KB 123'
 curl -G http://127.0.0.1:8080/api/v1/search --data-urlencode 'q=/var/log' --data-urlencode 'mode=substring'
 ```
 
-`mode` は `auto`、`kb_id`、`fulltext`、`substring`。絞り込みは `product`、`filename`、`attachment_state` と、`fetched_from` / `fetched_to`、`updated_from` / `updated_to` を受け付けます。日時にはUTCオフセットを指定します。開始は含み、終了は含みません。ページは `page` と `limit` で指定します。
+`mode` は `auto`、`kb_id`、`fulltext`、`substring`、`hybrid`。絞り込みは `product`、`filename`、`attachment_state` と、`fetched_from` / `fetched_to`、`updated_from` / `updated_to` を受け付けます。日時にはUTCオフセットを指定します。開始は含み、終了は含みません。ページは `page` と `limit` で指定します。
 
 `prefix=1` を指定すると、全文検索では最後の入力中の語を前方一致にし、KB番号検索では完全一致を先頭に番号の前方一致も返します。
 
@@ -114,6 +114,31 @@ curl -G http://127.0.0.1:8080/api/v1/search --data-urlencode 'q=/var/log' --data
 複数の製品を指定するには、正式な製品名で `product` を繰り返します（例 `product=Example+Platform&product=Example+Storage`）。期間を日付で指定する場合は `updated_date_from=2026-01-01&updated_date_to=2026-01-31` のように `YYYY-MM-DD` を使います。両端の日付を含みます。
 
 マイグレーション002は保存済みの現行版から全文・部分一致索引を作成します。コンテナのSQLiteにはFTS5の `unicode61` と `trigram` が必要です。
+
+## ローカル意味検索の試作
+
+Ubuntuで `compose.semantic.yaml` を追加して起動します。自動アーカイブも使っている場合は、以下の各コマンドに `-f compose.archive.yaml` も加えてください。
+
+```sh
+docker compose -f compose.yaml -f compose.semantic.yaml up -d --build
+docker compose -f compose.yaml -f compose.semantic.yaml logs migrate kb-indexer
+```
+
+初回ビルドではPyPIとHugging Faceへのプロキシ経由のアクセスが必要な場合があります。ビルドで取得するモデルとトークナイザーは約460 MiBです。索引の作成と検索時の推論はCPUで行います。Indexerはネットワークなしで実行され、Webもイメージ内のモデルファイルで検索語を処理します。KB本文と検索語は外部の推論サービスに送信されません。
+
+最初は登録済みKBの現行版を索引化し、その後は新規・変更版を約15秒間隔の走査で処理します。索引は既存のSQLiteに永続化されます。検索画面では「キーワード＋意味検索」が既定です。先にキーワード結果が表示され、意味検索中は回転アイコンと件数が表示されます。意味検索が完了すると、同じ条件で統合した結果とページ数に更新します。「詳細条件」でキーワード検索のみも選べます。APIで統合結果を取得する場合は、`mode=hybrid` を指定します。
+
+```sh
+curl -G http://127.0.0.1:8080/api/v1/search \
+  --data-urlencode 'mode=hybrid' \
+  --data-urlencode 'q=移行した後にネットワークにつながらない' \
+  --data-urlencode 'product=Example Platform' \
+  --data-urlencode 'updated_date_from=2026-01-01'
+```
+
+キーワード候補と、指定条件を満たす意味検索上位100件までを記事単位で統合します。意味で近かった本文は `semantic_excerpt` に入ります。索引やモデルを利用できない間は `semantic_status: "unavailable"` を返して通常の検索を続けます。KB番号を指定した場合は番号検索になります。試作はSQLite上の候補を全件比較する方式です。
+
+索引には記事版、ソース種別、ソース版、モデルと埋め込み処理の版を記録します。現在の対象は原文です。将来はレビュー済みの症状や原因などを別のソース種別として追加でき、同じ記事版にひもづけて検索候補を統合できます。
 
 ## Ubuntuで取り込み済みJSONをアーカイブ
 

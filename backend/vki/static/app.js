@@ -63,9 +63,9 @@ async function overviewScreen(root, params) {
   lastHome = "#overview" + (params.size ? "?" + params : "");
   const home = element("div", null, "home-content");
   const overview = api("overview");
-  const search = searchScreen(root, params, home, overview);
+  searchScreen(root, params, home, overview);
   root.append(home);
-  await Promise.all([search, overview.then(data => homeContents(home, data))]);
+  homeContents(home, await overview);
 }
 
 function homeContents(root, {metrics, recent, products, import_issues: issues, sources, update_activity: updates}) {
@@ -654,7 +654,7 @@ function dateRangeFilter(section, dateFields, startDate, endDate, overview) {
   return paint;
 }
 
-async function searchScreen(root, params, home, overview) {
+function searchScreen(root, params, home, overview) {
   const form = element("form", null, "panel kb-search");
   form.setAttribute("role", "search");
   const primary = element("div", null, "search-primary");
@@ -696,8 +696,9 @@ async function searchScreen(root, params, home, overview) {
   const display = element("fieldset", null, "filter-block");
   display.append(element("legend", "検索と表示"));
   const displayFields = element("div", null, "filter-field-row");
-  const modeLabels = {auto: "自動", kb_id: "KB番号", fulltext: "全文", substring: "部分一致"};
+  const modeLabels = {hybrid: "キーワード＋意味検索", auto: "キーワード／KB番号", kb_id: "KB番号", fulltext: "全文", substring: "部分一致"};
   const mode = field(displayFields, "mode", "検索方式", params, modeLabels);
+  if (!params.has("mode") || !mode.value) mode.value = "hybrid";
   const limit = field(displayFields, "limit", "1ページの表示件数", params, {25: "25件", 50: "50件", 100: "100件"});
   limit.value = params.get("limit") || "50";
   display.append(displayFields);
@@ -718,8 +719,8 @@ async function searchScreen(root, params, home, overview) {
     if (query.get("attachment_state")) result.push([
       states[query.get("attachment_state")] || "添付状態", () => { attachment.value = ""; },
     ]);
-    if (query.get("mode") && query.get("mode") !== "auto") result.push([
-      modeLabels[query.get("mode")] || "検索方式", () => { mode.value = "auto"; },
+    if (query.get("mode") && query.get("mode") !== "hybrid") result.push([
+      modeLabels[query.get("mode")] || "検索方式", () => { mode.value = "hybrid"; },
     ]);
     return result;
   }
@@ -756,8 +757,13 @@ async function searchScreen(root, params, home, overview) {
   updateSummary(params);
   primary.append(summary);
   form.append(primary, chips, filters);
-  const status = element("p", "", "meta result-status");
+  const status = element("div", null, "meta result-status");
   status.setAttribute("role", "status");
+  const statusText = element("span");
+  const progress = element("span", null, "search-progress");
+  progress.setAttribute("aria-hidden", "true");
+  progress.hidden = true;
+  status.append(progress, statusText);
   const results = element("section");
   results.setAttribute("aria-label", "検索結果");
   root.append(form, status, results);
@@ -770,7 +776,7 @@ async function searchScreen(root, params, home, overview) {
     query.delete("product");
     for (const product of picker.selected) query.append("product", product);
     for (const [name, value] of new FormData(form)) {
-      const isDefault = (name === "mode" && value === "auto") || (name === "limit" && value === "50");
+      const isDefault = (name === "mode" && value === "hybrid") || (name === "limit" && value === "50");
       if (value.trim() && !isDefault) query.set(name, value);
       else query.delete(name);
     }
@@ -778,7 +784,8 @@ async function searchScreen(root, params, home, overview) {
   };
   async function update(query) {
     if (!root.isConnected) return;
-    const hasQuery = query.get("q")?.trim() || selectedFilters(query).length ||
+    const text = query.get("q")?.trim() || "";
+    const hasQuery = text || selectedFilters(query).length ||
       ["fetched_from", "fetched_to", "updated_from", "updated_to"].some(key => query.has(key));
     home.hidden = Boolean(hasQuery);
     status.hidden = results.hidden = !hasQuery;
@@ -789,33 +796,65 @@ async function searchScreen(root, params, home, overview) {
     }
     pending = new AbortController();
     const {signal} = pending;
+    const searchMode = query.get("mode") || "hybrid";
+    const useHybrid = searchMode === "hybrid";
     const request = new URLSearchParams(query);
+    request.set("mode", useHybrid ? "auto" : searchMode);
     request.set("prefix", "1");
-    status.textContent = "検索中…";
+    const isCurrent = () => !signal.aborted && root.isConnected;
+    const countText = result => "全 " + result.total_items.toLocaleString("ja-JP") +
+      " 件・全 " + result.total_pages.toLocaleString("ja-JP") + " ページ" +
+      (result.approximate ? " · 表記が近い語で検索" : "");
+    statusText.textContent = "キーワードを検索中…";
+    progress.hidden = false;
     results.setAttribute("aria-busy", "true");
     try {
       if (query.has("updated_date_from") && query.has("updated_date_to") &&
           query.get("updated_date_from") > query.get("updated_date_to")) {
         throw new Error("KB更新日の終了日を開始日以降にしてください。");
       }
-      const response = await api("search?" + request, signal);
-      if (signal.aborted || !root.isConnected) return;
-      renderResults(results, query, response);
-      const count = response.total_items.toLocaleString("ja-JP");
-      const pages = response.total_pages.toLocaleString("ja-JP");
-      status.textContent = "全 " + count + " 件・全 " + pages + " ページ" +
-        (response.approximate ? " · 表記が近い語で検索" : "");
+      const keyword = await api("search?" + request, signal);
+      if (!isCurrent()) return;
+      const enrich = useHybrid && keyword.semantic_enabled && text && !/^(?:KB\s*)?[0-9]{1,32}$/i.test(text);
+      const requestedPage = Number(query.get("page") || "1");
+      renderResults(results, query, keyword, {provisional: enrich, requestedPage});
+      statusText.textContent = countText(keyword);
+      results.removeAttribute("aria-busy");
+      if (!enrich) return;
+
+      statusText.textContent = "キーワード " + keyword.total_items.toLocaleString("ja-JP") +
+        " 件 · 意味が近いKBを検索中…";
+      request.set("mode", "hybrid");
+      await new Promise(resolve => setTimeout(resolve, 250));
+      if (!isCurrent()) return;
+      try {
+        const merged = await api("search?" + request, signal);
+        if (!isCurrent()) return;
+        if (merged.semantic_status === "active") {
+          renderResults(results, query, merged);
+          statusText.textContent = countText(merged);
+          return;
+        }
+      } catch {
+        if (!isCurrent()) return;
+      }
+      renderResults(results, query, keyword);
+      statusText.textContent = countText(keyword) + " · キーワード検索結果を表示中";
     } catch (error) {
-      if (signal.aborted || !root.isConnected) return;
+      if (!isCurrent()) return;
       results.replaceChildren();
-      status.textContent = error.message;
+      statusText.textContent = error.message;
     } finally {
-      if (!signal.aborted) results.removeAttribute("aria-busy");
+      if (isCurrent()) {
+        progress.hidden = true;
+        results.removeAttribute("aria-busy");
+      }
     }
   }
   function schedule(delay) {
     clearTimeout(timer);
     pending?.abort();
+    progress.hidden = true;
     const query = formQuery();
     updateSummary(query);
     lastHome = "#overview" + (query.size ? "?" + query : "");
@@ -827,6 +866,8 @@ async function searchScreen(root, params, home, overview) {
     composing = true;
     clearTimeout(timer);
     pending?.abort();
+    progress.hidden = true;
+    if (!status.hidden) statusText.textContent = "入力中…";
   });
   form.addEventListener("compositionend", event => {
     if (picker.wrapper.contains(event.target)) return;
@@ -835,17 +876,22 @@ async function searchScreen(root, params, home, overview) {
   });
   form.addEventListener("input", event => {
     if (picker.wrapper.contains(event.target)) return;
-    if (!composing && !event.isComposing) schedule(event.target.tagName === "SELECT" ? 0 : 150);
+    if (!composing && !event.isComposing) {
+      schedule(event.target.tagName === "SELECT" ? 0 : 150);
+    }
   });
   form.addEventListener("submit", event => {
     event.preventDefault();
     if (!composing) schedule(0);
   });
-  await update(params);
+  void update(params);
 }
 
-function renderResults(root, params, {items, page, has_more: hasMore, total_pages: totalPages}) {
+function renderResults(root, params, {items, page, has_more: hasMore, total_pages: totalPages},
+                       {provisional = false, requestedPage = 1} = {}) {
+  const focus = root.contains(document.activeElement) && document.activeElement.getAttribute("href");
   root.replaceChildren();
+  if (provisional && (!items.length || page !== requestedPage)) return;
   if (!items.length) root.append(element("p", "該当するKBはありません。"));
   for (const item of items) {
     const card = element("article", null, "panel search-result");
@@ -869,6 +915,10 @@ function renderResults(root, params, {items, page, has_more: hasMore, total_page
       appendMatches(passage, excerpt);
       context.append(element("span", "本文の一致箇所", "meta"), passage);
       card.append(context);
+    } else if (item.semantic_excerpt) {
+      const context = element("div", null, "result-context");
+      context.append(element("span", "意味が近い本文", "meta"), element("p", item.semantic_excerpt));
+      card.append(context);
     }
     root.append(card);
   }
@@ -881,7 +931,10 @@ function renderResults(root, params, {items, page, has_more: hasMore, total_page
   if (page > 1) controls.append(pageLink("前へ", page - 1));
   controls.append(element("span", page + " / " + totalPages + " ページ"));
   if (hasMore) controls.append(pageLink("次へ", page + 1));
-  if (totalPages) root.append(controls);
+  if (totalPages && !provisional) root.append(controls);
+  if (focus) {
+    [...root.querySelectorAll("a")].find(item => item.getAttribute("href") === focus)?.focus({preventScroll: true});
+  }
 }
 
 function appendMatches(node, parts) {
