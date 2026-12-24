@@ -13,7 +13,7 @@ from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
 
 from .importer import scan
-from .queue import enqueue
+from .queue import enqueue, prune_imported
 from .search import search
 from .views import article, inventory, overview
 
@@ -163,6 +163,7 @@ def main():
         while True:
             try:
                 scan(db, args.incoming, zone, archive=args.archive)
+                prune_imported(db, DB.with_name("pending-kb.txt"), zone)
             except (OSError, sqlite3.OperationalError):
                 if args.command == "scan":
                     raise

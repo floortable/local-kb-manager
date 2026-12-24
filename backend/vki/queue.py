@@ -1,13 +1,45 @@
-"""Append-only shared KB request queue."""
+"""Shared text queue and durable request identities."""
 import fcntl
 import os
 import re
 import stat
+from collections import Counter
+from contextlib import contextmanager
+from tempfile import NamedTemporaryFile
 
 from .normalize import display_time, fetched
 
 NUMBER = re.compile(r"[0-9]{1,32}")
 MAX_BYTES = 32 * 1024 * 1024
+
+
+@contextmanager
+def locked_queue(path, *, create=False):
+    lock_path = path.with_name(path.name + ".lock")
+    flags = os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK
+    with os.fdopen(os.open(lock_path, flags | os.O_CREAT, 0o640), "r+b") as lock:
+        if not stat.S_ISREG(os.fstat(lock.fileno()).st_mode):
+            raise OSError("Expected a regular queue lock file")
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        fd = os.open(path, flags | os.O_APPEND | (os.O_CREAT if create else 0), 0o640)
+        with os.fdopen(fd, "a+b") as output:
+            if not stat.S_ISREG(os.fstat(output.fileno()).st_mode):
+                raise OSError("Expected a regular queue file")
+            yield output
+
+
+def read_queue(output):
+    output.seek(0)
+    data = output.read(MAX_BYTES + 1)
+    if len(data) > MAX_BYTES:
+        raise OSError("Queue full")
+    try:
+        entries = [line.strip() for line in data.decode("utf-8-sig").splitlines() if line.strip()]
+    except UnicodeError as exc:
+        raise OSError("Invalid queue encoding") from exc
+    if any(not NUMBER.fullmatch(entry) for entry in entries):
+        raise OSError("Invalid queue format")
+    return data, entries
 
 
 def deliver_pending(db, output):
@@ -35,11 +67,7 @@ def enqueue(db, path, number, source_updated=None, zone=None):
         raise ValueError("Invalid article number")
     if source_updated is not None and (not isinstance(source_updated, str) or len(source_updated) > 128):
         raise ValueError("Invalid update timestamp")
-    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK, 0o640)
-    with os.fdopen(fd, "a+b") as output:
-        if not stat.S_ISREG(os.fstat(output.fileno()).st_mode):
-            raise OSError("Expected a regular queue file")
-        fcntl.flock(output, fcntl.LOCK_EX)
+    with locked_queue(path, create=True) as output:
         deliver_pending(db, output)
         article = db.execute("""
             SELECT f.updated_at, f.updated_raw
@@ -60,13 +88,7 @@ def enqueue(db, path, number, source_updated=None, zone=None):
             SELECT 1 FROM queue_requests WHERE article_number=? AND revision>=? LIMIT 1
         """, (number, revision)).fetchone():
             return "refresh_pending" if revision else "pending"
-        output.seek(0)
-        data = output.read(MAX_BYTES + 1)
-        if len(data) > MAX_BYTES:
-            raise OSError("Queue full")
-        entries = {line.strip() for line in data.decode("utf-8-sig").splitlines() if line.strip()}
-        if any(not NUMBER.fullmatch(entry) for entry in entries):
-            raise OSError("Invalid queue format")
+        data, entries = read_queue(output)
         if not revision and number in entries:
             return "pending"
         separator = b"" if not data or data.endswith(b"\n") else b"\n"
@@ -80,3 +102,51 @@ def enqueue(db, path, number, source_updated=None, zone=None):
                        (number, revision, len(data), line))
         deliver_pending(db, output)
         return "refresh_queued" if revision else "queued"
+
+
+def prune_imported(db, path, zone=None):
+    if not path.exists():
+        return
+    with locked_queue(path) as output:
+        deliver_pending(db, output)
+        _, entries = read_queue(output)
+        if not entries:
+            return
+        # Read current versions and pending revision identities from one DB snapshot.
+        with db:
+            db.execute("BEGIN")
+            imported = {
+                number: updated or fetched(raw) or display_time(raw, zone)
+                for number, updated, raw in db.execute("""
+                    SELECT a.article_number, f.updated_at, f.updated_raw
+                    FROM articles a LEFT JOIN fetch_events f ON f.id=a.current_fetch_id
+                    WHERE a.current_version_id IS NOT NULL
+                """)
+            }
+            outstanding = Counter(
+                number for number, revision in db.execute(
+                    "SELECT article_number,revision FROM queue_requests WHERE revision<>''"
+                )
+                if number in imported and (imported[number] is None or revision > imported[number])
+            )
+        # Revision requests are appended in increasing order. Retain the last
+        # N entries so an older request cannot consume a newer request's row.
+        kept = []
+        for number in reversed(entries):
+            if number not in imported:
+                kept.append(number)
+            elif outstanding[number] > 0:
+                kept.append(number)
+                outstanding[number] -= 1
+        if len(kept) == len(entries):
+            return
+        with NamedTemporaryFile(dir=path.parent, prefix=".kb-queue-", delete=False) as replacement:
+            temporary = path.with_name(os.path.basename(replacement.name))
+            try:
+                os.fchmod(replacement.fileno(), stat.S_IMODE(os.fstat(output.fileno()).st_mode))
+                replacement.writelines((number + "\n").encode("ascii") for number in reversed(kept))
+                replacement.flush()
+                os.fsync(replacement.fileno())
+                os.replace(temporary, path)
+            finally:
+                temporary.unlink(missing_ok=True)

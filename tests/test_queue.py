@@ -6,7 +6,7 @@ from contextlib import closing
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from vki.queue import enqueue
+from vki.queue import enqueue, prune_imported
 
 
 class SharedQueueTest(unittest.TestCase):
@@ -58,3 +58,37 @@ class SharedQueueTest(unittest.TestCase):
             self.assertEqual(enqueue(db, path, "100", "01-02-2026 13:00", zone), "refresh_pending")
             self.assertEqual(enqueue(db, path, "100", "01-02-2026 14:00", zone), "refresh_queued")
             self.assertEqual(path.read_text().splitlines(), ["100"] * 3)
+
+    def test_prune_keeps_newer_requests_and_serializes_with_append(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "pending-kb.txt"
+            database = Path(directory) / "test.sqlite3"
+            zone = ZoneInfo("UTC")
+            with closing(sqlite3.connect(database)) as db:
+                self.setup_queue_db(db)
+                path.write_text("100\n")
+                self.assertEqual(enqueue(db, path, "100", "01-02-2026 13:00", zone), "refresh_queued")
+                self.assertEqual(enqueue(db, path, "100", "01-02-2026 14:00", zone), "refresh_queued")
+                with db:
+                    db.execute("UPDATE fetch_events SET updated_raw='01-02-2026 13:00'")
+                prune_imported(db, path, zone)
+                self.assertEqual(path.read_text(), "100\n")
+                self.assertEqual(enqueue(db, path, "100", "01-02-2026 14:00", zone), "refresh_pending")
+                with db:
+                    db.execute("UPDATE fetch_events SET updated_raw='01-02-2026 14:00'")
+
+            def clean_or_append(index):
+                with closing(sqlite3.connect(database)) as db:
+                    if index % 2:
+                        enqueue(db, path, "200", zone=zone)
+                    else:
+                        prune_imported(db, path, zone)
+
+            with ThreadPoolExecutor(max_workers=12) as threads:
+                list(threads.map(clean_or_append, range(60)))
+            self.assertEqual(path.read_text(), "200\n")
+            with closing(sqlite3.connect(database)) as db:
+                with db:
+                    db.execute("INSERT INTO articles VALUES ('200', 2, NULL)")
+                prune_imported(db, path, zone)
+                self.assertEqual(path.read_text(), "")
