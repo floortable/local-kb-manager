@@ -117,3 +117,67 @@ docker compose logs kb-importer
 この構成ではDBへのコミット後、SHA-256で内容を再照合してから `Archive/` へ移します。既に保存済みで内容が一致するJSONも対象です。Archiveのファイル名は衝突回避用のUUIDで、取り込み時のファイル名はDBの取得履歴に記録されます。失敗や不正な入力は入力側に残します。移動中に出力元が同名ファイルを更新した場合も、新しいファイルを上書きせず保持します。中断時には入力側に `vki-pending-*.json` が残る場合があり、次の走査で再確認されます。
 
 同じ入力ディレクトリにはImporterを1つだけ実行してください。出力元は一時ファイルへ書いてからリネームして公開してください。既存JSONを直接開いて書き換える出力元では、同時更新を安全に扱えないため自動移動を有効にしないでください。Archive内のファイルは手動で削除できます。無効に戻すには `docker compose -f compose.yaml up -d` を実行します。
+
+## トラブルシューティング
+
+| 症状 | 最初に確認すること |
+| --- | --- |
+| Composeのビルドでタイムアウトや証明書エラー | `docker pull python:3.13-slim` を試します。社内レジストリを指定済みなら、そのイメージで試してください。[プロキシ設定](#プロキシが必要なubuntu) |
+| Ubuntu自身では8080に接続できるが、別PCでは表示できない | WebはUbuntuの `127.0.0.1` に公開しています。[SSHトンネルで接続](#別pcからブラウザで接続する) |
+| JSONを置いたが表示されない、または失敗件数が増えた | マウント先、ファイルの位置・権限、走査間隔、[DBに記録された失敗理由](#json取り込みの失敗理由を確認する)を確認します。 |
+| JSONがArchiveに移動しない | [アーカイブ用Compose設定](#ubuntuで取り込み済みjsonをアーカイブ)の有効化、DBに保存された取得結果、入力とArchiveの書き込み権限、ハードリンク対応を確認します。 |
+
+### 別PCからブラウザで接続する
+
+手元のPCで次を実行し、SSH接続を開いたまま [http://127.0.0.1:18080/](http://127.0.0.1:18080/) を開きます。
+
+```sh
+ssh -N -L 18080:127.0.0.1:8080 <ユーザー名>@<Ubuntuホスト>
+```
+
+Ubuntu側で `VKI_PORT` を変えた場合は、コマンド末尾の `8080` をその値に置き換えます。複数人で共有する場合は、認証付きリバースプロキシ経由で接続してください。
+
+### JSON取り込みの失敗理由を確認する
+
+入力ディレクトリ直下にある `*.json` が対象です。Composeを起動したディレクトリで `docker compose ps -a` と `docker compose logs --tail=100 migrate kb-importer` を実行し、起動状態と走査時のエラーを確認します。アーカイブ用の構成で起動している場合は、必要に応じて同じ `-f` 指定を使ってください。
+
+ダッシュボードの失敗件数は累計です。次のコマンドは、記事本文・URL・ファイル名を表示せず、直近の失敗理由を確認します。
+
+```sh
+docker compose exec -T kb-web python - <<'PY'
+import os
+import sqlite3
+from pathlib import Path
+
+uri = Path(os.environ["VKI_DB"]).as_uri() + "?mode=ro"
+with sqlite3.connect(uri, uri=True) as db:
+    print("取込記録時刻 | Status | parsed | 取得エラー")
+    for row in db.execute("""
+        SELECT ingested_at, status, parsed, error
+        FROM fetch_events
+        WHERE error IS NOT NULL
+        ORDER BY id DESC LIMIT 10
+    """):
+        print(*row, sep=" | ")
+    print("最終確認時刻 | ファイルエラー | 件数")
+    for row in db.execute("""
+        SELECT max(checked_at), error, count(*)
+        FROM import_files
+        WHERE error IS NOT NULL
+        GROUP BY error
+        ORDER BY max(checked_at) DESC
+    """):
+        print(*row, sep=" | ")
+PY
+```
+
+| エラー | 確認する項目 |
+| --- | --- |
+| `unsuccessful_scrape` | `Status` が文字列の `"ok"` で、`parsed` がJSONの真偽値 `true` か確認します。キーの大文字・小文字と、文字列の `"true"` に注意してください。 |
+| `invalid_article` | `articleNumber` が数字のみの文字列で、`title`・`body`・`url` が空でない文字列か確認します。 |
+| `invalid_products` | `products` が文字列の配列か確認します。製品情報が空なら `[]` を使います。 |
+| `suspected_fallback` | 本文にログイン画面やアクセス拒否の応答が混じっていないか確認します。 |
+| `invalid_json` | UTF-8で、1ファイルに1つのJSONオブジェクトが入っているか確認します。 |
+| `unreadable_file` | 実行UID/GIDの読み取り権限、ファイルサイズ上限の8 MiB、走査中にファイルが更新されていないかを確認します。 |
+
+修正済みのJSONは次回走査で取り込まれます。失敗履歴は監査用に残ります。失敗したファイルは自動アーカイブの対象外です。
