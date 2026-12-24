@@ -6,7 +6,7 @@ from contextlib import closing
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from vki.queue import enqueue, prune_imported
+from vki.queue import enqueue, prune_imported, queue_status
 
 
 class SharedQueueTest(unittest.TestCase):
@@ -92,3 +92,22 @@ class SharedQueueTest(unittest.TestCase):
                     db.execute("INSERT INTO articles VALUES ('200', 2, NULL)")
                 prune_imported(db, path, zone)
                 self.assertEqual(path.read_text(), "")
+
+    def test_queue_statuses(self):
+        with tempfile.TemporaryDirectory() as directory, closing(sqlite3.connect(":memory:")) as db:
+            self.setup_queue_db(db)
+            path = Path(directory) / "pending-kb.txt"
+            zone = ZoneInfo("UTC")
+            item = {"updated_at": None, "updated_raw": "01-02-2026 12:00"}
+            self.assertEqual(queue_status(db, path, "200", None), "missing")
+            path.write_text("201\n")
+            self.assertEqual(queue_status(db, path, "201", None), "queued")
+            enqueue(db, path, "200")
+            self.assertEqual(queue_status(db, path, "200", None), "queued")
+            self.assertEqual(queue_status(db, path, "100", item), "imported")
+            self.assertEqual(queue_status(db, path, "100", item, "invalid", zone), "update_unknown")
+            self.assertEqual(queue_status(db, path, "100", item, "01-02-2026 12:00", zone), "imported")
+            self.assertEqual(queue_status(db, path, "100", item, "01-02-2026 13:00", zone), "update_available")
+            enqueue(db, path, "100", "01-02-2026 13:00", zone)
+            self.assertEqual(queue_status(db, path, "100", item, "01-02-2026 13:00", zone), "update_queued")
+            self.assertEqual(queue_status(db, path, "100", item, "01-02-2026 14:00", zone), "update_available")

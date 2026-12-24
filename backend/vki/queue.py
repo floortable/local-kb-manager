@@ -42,6 +42,40 @@ def read_queue(output):
     return data, entries
 
 
+def revision_time(value, zone):
+    return fetched(value) or display_time(value, zone)
+
+
+def queue_status(db, path, number, item, source_updated=None, zone=None):
+    if source_updated is not None and (not isinstance(source_updated, str) or len(source_updated) > 128):
+        raise ValueError("Invalid update timestamp")
+    if item is not None:
+        if source_updated is None:
+            return "imported"
+        revision = revision_time(source_updated, zone)
+        stored = item["updated_at"] or revision_time(item["updated_raw"], zone)
+        if not revision or not stored:
+            return "update_unknown"
+        if revision <= stored:
+            return "imported"
+        exists = db.execute("""
+            SELECT 1 FROM queue_requests WHERE article_number=? AND revision>=? LIMIT 1
+        """, (number, revision)).fetchone()
+        return "update_queued" if exists else "update_available"
+
+    if db.execute("SELECT 1 FROM queue_requests WHERE article_number=? LIMIT 1", (number,)).fetchone():
+        return "queued"
+    # Older deployments may have queue entries from before request identities.
+    if not path.exists():
+        return "missing"
+    try:
+        with locked_queue(path) as output:
+            _, entries = read_queue(output)
+    except FileNotFoundError:
+        entries = ()
+    return "queued" if number in entries else "missing"
+
+
 def deliver_pending(db, output):
     pending = db.execute(
         "SELECT file_offset,line FROM queue_requests WHERE delivered=0"
@@ -78,8 +112,8 @@ def enqueue(db, path, number, source_updated=None, zone=None):
         if article is not None:
             if source_updated is None:
                 return "imported"
-            revision = fetched(source_updated) or display_time(source_updated, zone)
-            stored = article[0] or fetched(article[1]) or display_time(article[1], zone)
+            revision = revision_time(source_updated, zone)
+            stored = article[0] or revision_time(article[1], zone)
             if not revision or not stored:
                 return "not_comparable"
             if revision <= stored:

@@ -1,4 +1,5 @@
 import {templateURL} from "./match.mjs";
+import {drawIcon, states} from "./icons.mjs";
 
 const form = document.querySelector("#settings");
 const message = document.querySelector("#message");
@@ -8,12 +9,24 @@ for (const name of fields) {
   form.elements[name].value = config?.[name] || "";
 }
 form.elements.enabled.checked = config?.enabled === true;
+form.elements.autoQueue.checked = config?.autoQueue !== false;
+const legend = document.querySelector("#legend");
+for (const [state, {label}] of Object.entries(states)) {
+  const item = document.createElement("li");
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 24;
+  canvas.setAttribute("aria-hidden", "true");
+  canvas.getContext("2d").putImageData(drawIcon(state, 24), 0, 0);
+  item.append(canvas, " " + label);
+  legend.append(item);
+}
 form.addEventListener("submit", async event => {
   event.preventDefault();
   try {
     const data = new FormData(form);
     const settings = Object.fromEntries(fields.map(name => [name, data.get(name).trim()]));
     settings.enabled = data.has("enabled");
+    settings.autoQueue = data.has("autoQueue");
     const target = templateURL(settings.template);
     if (settings.updatedSelector) {
       document.querySelector(settings.updatedSelector);

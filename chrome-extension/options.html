@@ -9,8 +9,11 @@
   <p><label>共有キューのトークン（サーバーで追記する場合）<br><input name="queueToken" type="password" size="65" autocomplete="off"></label></p>
   <p><label>ページの更新日時を示すCSSセレクター（再取得を有効にする場合）<br><input name="updatedSelector" size="65" placeholder="time[data-kb-updated]"></label></p>
   <p><label>ローカル追記先（共有キューを使わない場合）<br><input name="queue" size="65" placeholder="/path/to/queue.txt"></label></p>
-  <p><label><input type="checkbox" name="enabled"> 自動確認・追記を有効にする</label></p>
+  <p><label><input type="checkbox" name="enabled"> 閲覧中のKBを自動確認する</label></p>
+  <p><label><input type="checkbox" name="autoQueue"> 未取得または更新ありの場合に自動で取得を依頼する</label></p>
   <button>保存</button>
 </form>
 <p id="message" role="status"></p>
+<h2>ツールバーアイコン</h2>
+<ul id="legend"></ul>
 <script type="module" src="options.js"></script>

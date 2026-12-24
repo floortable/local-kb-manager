@@ -1,14 +1,27 @@
 import {articleNumber} from "./match.mjs";
+import {drawIcon, states} from "./icons.mjs";
 
 const host = "org.local_kb_manager.queue";
 
-async function lookup(server, number) {
+const checkGeneration = new Map();
+
+async function show(tabId, state, detail = "") {
+  const title = states[state].label + (detail ? " · " + detail : "");
+  await Promise.allSettled([
+    chrome.action.setBadgeText({tabId, text: ""}),
+    chrome.action.setIcon({tabId, imageData: {16: drawIcon(state, 16), 32: drawIcon(state, 32)}}),
+    chrome.action.setTitle({tabId, title}),
+  ]);
+}
+
+async function lookup(server, number, updatedAt) {
   const url = new URL("/api/v1/inventory", server);
   url.searchParams.set("number", number);
+  if (updatedAt) url.searchParams.set("source_updated", updatedAt);
   const response = await fetch(url, {cache: "no-store", redirect: "error", signal: AbortSignal.timeout(5000)});
   if (!response.ok) throw new Error("Inventory request failed");
   const data = await response.json();
-  if (data.article_number !== number ||
+  if (data.article_number !== number || !Object.hasOwn(states, data.status) ||
       !(data.imported === true ? data.item?.article_number === number : data.imported === false && data.item === null)) {
     throw new Error("Invalid inventory response");
   }
@@ -49,7 +62,9 @@ async function readPageUpdate(tabId, address, selector) {
 }
 
 async function check(tabId, address) {
-  if (!address || !/^https?:\/\//i.test(address)) return;
+  const generation = Symbol();
+  checkGeneration.set(tabId, generation);
+  if (!address || !/^https?:\/\//i.test(address)) return show(tabId, "inactive");
   const settings = await chrome.storage.local.get("config");
   const config = settings.config;
   let number;
@@ -59,55 +74,40 @@ async function check(tabId, address) {
     return;
   }
   if (!number) {
-    await chrome.action.setBadgeText({tabId, text: ""}).catch(() => {});
+    if (checkGeneration.get(tabId) === generation) await show(tabId, "inactive");
     return;
   }
-  let text, title;
+  let state = "error";
+  let detail = "";
   try {
-    const data = await lookup(config.server, number);
-    if (data.imported) {
-      const updated = data.item.updated_at || data.item.updated_raw || "不明";
-      [text, title] = ["OK", "取り込み済み・KB更新 " + updated];
-      if (config.queueToken && config.updatedSelector) {
-        try {
-          const pageUpdated = await readPageUpdate(tabId, address, config.updatedSelector);
-          if (!pageUpdated) {
-            [text, title] = ["?", "ページの更新日時を確認できません。"];
-          } else {
-            const result = await appendShared(config, number, pageUpdated);
-            [text, title] = {
-              imported: [text, title],
-              not_comparable: ["?", "更新日時を比較できません。日付形式とタイムゾーンを確認してください。"],
-              refresh_queued: ["↻", "更新あり・再取得を依頼済み"],
-              refresh_pending: ["↻", "更新あり・再取得キューに登録済み"],
-            }[result.status];
-          }
-        } catch {
-          [text, title] = ["!", "更新確認に失敗しました。ページのアクセス許可と共有キュー設定を確認してください。"];
-        }
-      }
-    } else {
-      try {
-        const result = config.queueToken ? await appendShared(config, number) :
-          await chrome.runtime.sendNativeMessage(host, {number, queue: config.queue});
-        [text, title] = {
-          imported: ["OK", "取り込み済み"],
-          queued: ["+", "未取り込み・追記済み"],
-          pending: ["+", "未取り込み・キューに登録済み"],
-          error: ["!", "追記に失敗。ファイルの設定と権限を確認してください。"],
-        }[result.status];
-      } catch {
-        [text, title] = ["!", config.queueToken ? "共有キューへの追記に失敗しました。" :
-          "ローカルヘルパーに接続できません。"];
-      }
+    if (checkGeneration.get(tabId) !== generation) return;
+    await show(tabId, "checking");
+    let data = await lookup(config.server, number);
+    let pageUpdated;
+    state = data.status;
+    if (data.imported && config.updatedSelector) {
+      pageUpdated = await readPageUpdate(tabId, address, config.updatedSelector);
+      state = pageUpdated ? (await lookup(config.server, number, pageUpdated)).status : "update_unknown";
     }
+    if (checkGeneration.get(tabId) !== generation) return;
+    if (state === "missing" || state === "update_available") await show(tabId, state);
+    if (config.autoQueue !== false && (state === "missing" || state === "update_available")) {
+      const result = config.queueToken ? await appendShared(config, number, pageUpdated) :
+        await chrome.runtime.sendNativeMessage(host, {number, queue: config.queue});
+      state = {
+        imported: "imported", queued: "queued", pending: "queued",
+        refresh_queued: "update_queued", refresh_pending: "update_queued",
+        not_comparable: "update_unknown",
+      }[result.status] || "error";
+    }
+    if (data.item) detail = "保存版のKB更新 " + (data.item.updated_at || data.item.updated_raw || "不明");
   } catch {
-    [text, title] = ["!", "Local KBに照会できません。接続先とアクセス許可を確認してください。"];
+    state = "error";
+    detail = "Local KBへの接続先、ページのアクセス許可、キュー設定を確認してください";
   }
   const current = await chrome.tabs.get(tabId).catch(() => null);
-  if (current?.url === address) {
-    await chrome.action.setBadgeText({tabId, text}).catch(() => {});
-    await chrome.action.setTitle({tabId, title}).catch(() => {});
+  if (current?.url === address && checkGeneration.get(tabId) === generation) {
+    await show(tabId, state, detail);
   }
 }
 
@@ -118,3 +118,4 @@ chrome.tabs.onActivated.addListener(({tabId}) => {
   void chrome.tabs.get(tabId).then(tab => check(tabId, tab.url)).catch(() => {});
 });
 chrome.action.onClicked.addListener(() => chrome.runtime.openOptionsPage());
+chrome.tabs.onRemoved.addListener(id => checkGeneration.delete(id));

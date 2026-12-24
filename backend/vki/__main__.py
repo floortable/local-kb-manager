@@ -13,7 +13,7 @@ from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
 
 from .importer import scan
-from .queue import enqueue, prune_imported
+from .queue import enqueue, prune_imported, queue_status
 from .search import search
 from .views import article, inventory, overview
 
@@ -110,14 +110,24 @@ class HealthHandler(BaseHTTPRequestHandler):
                     elif path == "/api/v1/overview":
                         result = overview(db)
                     elif path == "/api/v1/inventory":
+                        source_updated = params.pop("source_updated", None)
+                        if source_updated is not None and not params.get("number"):
+                            raise ValueError("source_updated requires a number")
                         result = inventory(db, **params)
+                        if "article_number" in result:
+                            zone_name = os.environ.get("VKI_DISPLAY_TZ")
+                            zone = ZoneInfo(zone_name) if zone_name else None
+                            result["status"] = queue_status(
+                                db, DB.with_name("pending-kb.txt"), result["article_number"],
+                                result["item"], source_updated, zone,
+                            )
                     else:
                         result = search(db, **params)
                 code, body = ((200, json.dumps(result).encode()) if result is not None
                               else (404, b'{"error":"not_found"}'))
             except (ValueError, TypeError):
                 code, body = 400, b'{"error":"invalid_parameters"}'
-            except sqlite3.Error:
+            except (OSError, sqlite3.Error):
                 code, body = 503, b'{"status":"unavailable"}'
         else:
             code, body = 404, b'{"status":"not_found"}'
