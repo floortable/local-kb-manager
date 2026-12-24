@@ -42,7 +42,16 @@ export function drawIcon(state, size) {
   }
   if (mark) {
     ctx.beginPath();
-    ctx.arc(24, 24, 7.5, 0, 2 * Math.PI);
+    if (state === "error") {
+      ctx.moveTo(24, 16.5);
+      ctx.lineTo(31.5, 24);
+      ctx.lineTo(24, 31.5);
+      ctx.lineTo(16.5, 24);
+      ctx.closePath();
+      ctx.lineJoin = "round";
+    } else {
+      ctx.arc(24, 24, 7.5, 0, 2 * Math.PI);
+    }
     ctx.fillStyle = color;
     ctx.fill();
     ctx.strokeStyle = "#fff";
