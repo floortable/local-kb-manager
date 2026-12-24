@@ -68,7 +68,7 @@ async function overviewScreen(root, params) {
   await Promise.all([search, overview.then(data => homeContents(home, data))]);
 }
 
-function homeContents(root, {metrics, recent, products, import_issues: issues, sources}) {
+function homeContents(root, {metrics, recent, products, import_issues: issues, sources, registration_activity: registration}) {
   const grid = element("div", null, "grid home-metrics");
   for (const [key, label] of Object.entries({
     articles: "登録KB", chrome_pending: "Chromeの取得候補", versions: "保存済みの版", changes: "内容変更",
@@ -113,11 +113,75 @@ function homeContents(root, {metrics, recent, products, import_issues: issues, s
   if (metrics.last_file_check) lastCheck.title = metrics.last_file_check;
   root.append(grid, lastCheck);
   if (issues.length) root.append(issuePanel(issues));
+  root.append(registrationPanel(registration));
   const primary = element("div", null, "dashboard-columns");
   primary.append(activity, productPanel(products));
   const secondary = element("div", null, "dashboard-columns support-columns");
   secondary.append(sourcePanel(sources), extensionPanel());
   root.append(primary, secondary);
+}
+
+function registrationPanel({days, timezone}) {
+  const section = panel("新規KBの登録ペース");
+  const header = element("div", null, "pace-header");
+  const periods = element("div", null, "pace-periods");
+  periods.setAttribute("role", "group");
+  periods.setAttribute("aria-label", "集計期間");
+  const total = element("p", null, "pace-total");
+  const chart = element("div", null, "pace-chart");
+  const detail = element("p", null, "meta pace-detail");
+  detail.setAttribute("aria-live", "polite");
+  header.append(section.firstElementChild, periods);
+  section.append(header, total, chart, detail);
+  const buttons = new Map();
+  for (const length of [14, 30]) {
+    const button = element("button", length + "日");
+    button.type = "button";
+    button.addEventListener("click", () => display(length));
+    buttons.set(length, button);
+    periods.append(button);
+  }
+
+  function display(length) {
+    for (const [period, button] of buttons) button.setAttribute("aria-pressed", String(period === length));
+    const visible = days.slice(-length);
+    const sum = visible.reduce((result, day) => result + day.count, 0);
+    const largest = Math.max(1, ...visible.map(day => day.count));
+    total.replaceChildren(element("strong", sum.toLocaleString("ja-JP")), " 件を登録 · " + timezone + "集計");
+    const axis = element("div", null, "pace-axis meta");
+    axis.setAttribute("aria-hidden", "true");
+    axis.append(element("span", largest.toLocaleString("ja-JP")), element("span", "0"));
+    const bars = element("div", null, "pace-bars");
+    const showDay = (day, current) => {
+      detail.textContent = day.date + " · " + day.count.toLocaleString("ja-JP") + "件" + (current ? "（集計中）" : "");
+    };
+    visible.forEach((day, index) => {
+      const current = index === visible.length - 1;
+      const column = element("div", null, "pace-column");
+      const button = element("button", null, "pace-bar");
+      button.type = "button";
+      const label = day.date + "：新規登録 " + day.count.toLocaleString("ja-JP") + "件" + (current ? "（集計中）" : "");
+      button.title = label;
+      button.setAttribute("aria-label", label);
+      if (current) button.classList.add("pace-today");
+      const fill = element("span");
+      fill.className = day.count ? "pace-fill" : "pace-zero";
+      fill.style.height = (day.count * 100 / largest) + "%";
+      button.append(fill);
+      for (const event of ["mouseenter", "focus", "click"]) {
+        button.addEventListener(event, () => showDay(day, current));
+      }
+      const tick = index === 0 || current ||
+        (index < visible.length - 2 && index % (length === 30 ? 7 : 4) === 0);
+      column.append(button, element("span", tick ? day.date.slice(5).replace("-", "/") : "", "pace-tick"));
+      bars.append(column);
+      if (current) showDay(day, true);
+    });
+    chart.replaceChildren(axis, bars);
+  }
+
+  display(14);
+  return section;
 }
 
 function formatTime(value) {

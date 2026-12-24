@@ -1,6 +1,7 @@
 """Read models for the dashboard and article screens."""
 import json
 import re
+from datetime import datetime, timedelta, timezone
 
 from .sources import chrome_pending_count, source_totals
 
@@ -25,6 +26,18 @@ def inventory(db, number="", after="", limit="100"):
         return {"article_number": number, "imported": bool(result), "item": result[0] if result else None}
     result = rows(db, base + " AND a.article_number>? ORDER BY a.article_number LIMIT ?", (after, limit + 1))
     return {"items": result[:limit], "next_after": result[limit - 1]["article_number"] if len(result) > limit else None}
+
+
+def registration_activity(db, today=None):
+    today = today or datetime.now(timezone.utc).date()
+    start = today - timedelta(days=29)
+    end = today + timedelta(days=1)
+    counts = dict(db.execute("""
+        SELECT substr(first_seen_at, 1, 10), count(*) FROM articles
+        WHERE first_seen_at >= ? AND first_seen_at < ? GROUP BY 1
+    """, (start.isoformat(), end.isoformat())).fetchall())
+    days = [(start + timedelta(days=offset)).isoformat() for offset in range(30)]
+    return {"timezone": "UTC", "days": [{"date": day, "count": counts.get(day, 0)} for day in days]}
 
 
 def overview(db, queue_path=None):
@@ -57,7 +70,7 @@ def overview(db, queue_path=None):
         WHERE f.error IS NOT NULL ORDER BY f.checked_at DESC, f.path
     """)
     return {"metrics": metrics, "recent": recent, "products": products, "import_issues": issues,
-            "sources": source_totals(db)}
+            "sources": source_totals(db), "registration_activity": registration_activity(db)}
 
 
 def article(db, number, version_id=None):

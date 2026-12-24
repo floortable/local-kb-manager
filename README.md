@@ -15,6 +15,8 @@ curl http://127.0.0.1:8080/readyz
 
 ブラウザで [Local KB Manager](http://127.0.0.1:8080/) を開くと、トップページでKBの検索と集計を確認できます。検索結果から記事詳細と保存済みの版・変更履歴を開けます。集計と詳細のJSONは `GET /api/v1/overview` と `GET /api/v1/articles/{articleNumber}`（任意の `version` 指定）でも確認できます。
 
+「新規KBの登録ペース」の棒グラフでは、各KBを最初に取り込んだ日をUTCで集計します。直近14日と30日を切り替えられます。同じKBの更新・再取り込みは新規登録に含めません。
+
 スタンドアロン版Composeを利用する場合は、上記の `docker compose` を `docker-compose` に置き換えます。
 
 取り込み済みJSONを自動で `Archive/` に移す場合は、通常の起動コマンドに `-f compose.yaml -f compose.archive.yaml` を付けます。これは `.env` の設定項目ではありません。ディレクトリの準備と起動コマンドは [自動アーカイブの手順](#ubuntuで取り込み済みjsonをアーカイブ) を参照してください。

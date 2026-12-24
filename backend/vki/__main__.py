@@ -20,7 +20,7 @@ from .sources import origin_metadata, recent_sources, record_notice, save_nickna
 from .views import article, inventory, overview
 
 DB = Path(os.environ.get("VKI_DB", "data/database/vki.sqlite3"))
-SCHEMA = 6
+SCHEMA = 7
 STATIC = Path(__file__).with_name("static")
 
 

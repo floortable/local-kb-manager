@@ -35,6 +35,26 @@ a:hover { color: var(--accent-dark); }
 .home-metrics .metric:nth-child(2) { background: #edf2ff; border-color: #dbe5ff; }
 .meta { color: var(--muted); overflow-wrap: anywhere; }
 .scan-time { margin: .5rem .15rem 1.1rem; font-size: .82rem; text-align: right; }
+.pace-header { display: flex; justify-content: space-between; align-items: center; gap: .7rem; flex-wrap: wrap; }
+.pace-header h2 { margin: 0; }
+.pace-periods { display: flex; gap: .2rem; padding: .2rem; background: #eef2f8; border-radius: .55rem; }
+.pace-periods button { padding: .15rem .65rem; border-color: transparent; background: transparent; color: var(--muted); font-size: .85rem; font-weight: 650; }
+.pace-periods button[aria-pressed="true"] { background: #fff; color: var(--accent-dark); border-color: #dbe3ef; }
+.pace-total { margin: .55rem 0; color: var(--muted); font-size: .86rem; }
+.pace-total strong { color: #17263b; font-size: 1.35rem; font-variant-numeric: tabular-nums; }
+.pace-chart { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .45rem; }
+.pace-axis { display: flex; flex-direction: column; justify-content: space-between; text-align: right; font-size: .75rem; margin-bottom: 1.35rem; }
+.pace-bars { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); background: repeating-linear-gradient(to bottom, #e6edf7 0 1px, transparent 1px 2.35rem) top / 100% 7.05rem no-repeat; }
+.pace-column { display: grid; grid-template-rows: 7.05rem 1.35rem; min-width: 0; text-align: center; }
+.pace-bar, .pace-bar:hover { display: flex; align-items: end; justify-content: center; border: 0; background: transparent; padding: 0; border-radius: .2rem; }
+.pace-bar:hover, .pace-bar:focus-visible { background: #eaf1ff; }
+.pace-bar span { width: min(70%, 2.2rem); border-radius: .24rem .24rem 0 0; }
+.pace-fill { background: #5279c7; }
+.pace-today .pace-fill { background: #173f89; }
+.pace-bar .pace-zero { min-height: 2px; background: #c6d3e6; }
+.pace-tick { padding-top: .2rem; color: var(--muted); font-size: .69rem; white-space: nowrap; }
+.pace-column:last-child .pace-tick { justify-self: end; }
+.pace-detail { margin: .35rem 0 0; text-align: right; font-size: .8rem; font-variant-numeric: tabular-nums; }
 form { display: flex; align-items: end; gap: .75rem; flex-wrap: wrap; }
 label { display: grid; gap: .25rem; }
 .wide { flex: 1 1 17rem; }

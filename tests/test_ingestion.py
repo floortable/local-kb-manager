@@ -4,6 +4,7 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from datetime import date
 from unittest.mock import patch
 
 from vki.importer import archive_file, scan
@@ -11,7 +12,7 @@ from vki.normalize import canonical, digest
 from vki.queue import prune_imported
 from vki.search import search
 from vki.sources import recent_sources, record_notice, save_nickname
-from vki.views import article, inventory, overview
+from vki.views import article, inventory, overview, registration_activity
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -28,6 +29,30 @@ class ImportTest(unittest.TestCase):
 
     def count(self, table):
         return self.db.execute("SELECT count(*) FROM " + table).fetchone()[0]
+
+    def test_registration_activity_counts_articles_on_first_seen_day(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "example.json"
+            record = {"articleNumber": "101", "title": "Example", "url": "https://example.org/kb",
+                      "products": [], "body": "Example", "status": "ok", "parsed": True,
+                      "fetchedAt": "2026-01-01T10:00:00Z"}
+            path.write_text(json.dumps(record))
+            with patch("vki.importer.now", return_value="2026-01-02T23:59:00.000000+00:00"):
+                scan(self.db, root, None)
+            record.update(body="Updated", fetchedAt="2026-01-03T01:00:00Z")
+            path.write_text(json.dumps(record))
+            with patch("vki.importer.now", return_value="2026-01-03T01:15:00.000000+00:00"):
+                scan(self.db, root, None)
+        activity = registration_activity(self.db, today=date(2026, 1, 4))
+        self.assertEqual(activity["timezone"], "UTC")
+        self.assertEqual(len(activity["days"]), 30)
+        self.assertEqual(activity["days"][-3:], [
+            {"date": "2026-01-02", "count": 1},
+            {"date": "2026-01-03", "count": 0},
+            {"date": "2026-01-04", "count": 0},
+        ])
+        self.assertEqual(self.count("article_versions"), 2)
 
     def test_chrome_source_correlation_and_ip_nickname(self):
         with tempfile.TemporaryDirectory() as directory:
