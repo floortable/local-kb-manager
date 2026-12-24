@@ -12,7 +12,8 @@ for (const name of fields) {
 form.elements.enabled.checked = config?.enabled === true;
 form.elements.autoQueue.checked = config?.autoQueue !== false;
 form.elements.debug.checked = config?.debug === true;
-form.elements.captureMode.value = config?.captureMode === "body" ? "body" : "queue";
+form.elements.captureMode.value = !config || config.captureMode === "body" ? "body" : "queue";
+if (!config) form.elements.bodySelector.value = "article";
 const legend = document.querySelector("#legend");
 for (const [state, {label}] of Object.entries(states)) {
   const item = document.createElement("li");
