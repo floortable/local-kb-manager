@@ -4,8 +4,8 @@
 <title>Local KB Queue 設定</title>
 <h1>Local KB Queue</h1>
 <form id="settings">
-  <p><label>対象URLテンプレート（1行に1パターン）<br><textarea name="template" cols="65" rows="3" required placeholder="https://example.org/kb?articleId={id}"></textarea></label><br>
-  <small>articleId と articleNumber は共通で扱います。追加クエリやその順番は問いません。</small></p>
+  <p><label>対象KBサイト（1行に1ドメインまたはURLパターン）<br><textarea name="template" cols="65" rows="3" required placeholder="kb.example.org"></textarea></label><br>
+  <small>ドメイン名だけで設定できます。個別のパスに限定する場合は {id} を含むURLを指定してください。</small></p>
   <p><label>Local KBのURL<br><input name="server" size="65" required placeholder="http://127.0.0.1:8080"></label></p>
   <p><label>共有キューのトークン（サーバーで追記する場合）<br><input name="queueToken" type="password" size="65" autocomplete="off"></label></p>
   <p><label>ページの更新日時を示すCSSセレクター（再取得を有効にする場合）<br><input name="updatedSelector" size="65" placeholder="time[data-kb-updated]"></label></p>

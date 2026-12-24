@@ -1,4 +1,4 @@
-import {compileTemplates} from "./match.mjs";
+import {compileTemplates, targetOrigins} from "./match.mjs";
 import {drawIcon, states} from "./icons.mjs";
 
 const form = document.querySelector("#settings");
@@ -42,7 +42,7 @@ form.addEventListener("submit", async event => {
     }
     settings.server = server.origin;
     const origin = url => url.protocol + "//" + url.hostname + "/*";
-    const origins = new Set([origin(server), ...targets.map(({url}) => origin(url))]);
+    const origins = new Set([origin(server), ...targetOrigins(targets)]);
     if (settings.enabled && !await chrome.permissions.request({
       origins: [...origins],
     })) {

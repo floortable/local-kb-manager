@@ -1,13 +1,14 @@
 const placeholder = "{id}";
 const marker = "local-kb-number-marker";
 const aliases = ["articleId", "articleNumber"];
+const validNumber = /^[0-9]{1,32}$/;
 const escape = text => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const capture = text => new RegExp("^" + text.split(marker).map(escape).join("([0-9]{1,32})") + "$");
 const pathWithoutTrailingSlash = path => path.replace(/\/$/, "") || "/";
 
 export function compileTemplates(value) {
   const lines = value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
-  if (!lines.length) throw new Error("URLテンプレートを1行以上入力してください。");
+  if (!lines.length) throw new Error("ドメイン名またはURLテンプレートを入力してください。");
   return lines.map((line, index) => {
     try {
       return compileTemplate(line);
@@ -18,6 +19,7 @@ export function compileTemplates(value) {
 }
 
 function compileTemplate(template) {
+  if (!template.includes(placeholder)) return compileDomain(template);
   if (template.split(placeholder).length !== 2 || template.includes(marker)) {
     throw new Error("URLに {id} を1つ入れてください。");
   }
@@ -45,12 +47,40 @@ function compileTemplate(template) {
   return {url, required, path, keys, queryPattern: capture(value)};
 }
 
+function compileDomain(value) {
+  const bare = !value.includes("://");
+  if (bare && /[\s:/?#@*\\]/.test(value)) {
+    throw new Error("ドメイン名だけを入力するか、URLに {id} を指定してください。");
+  }
+  const url = new URL(bare ? "https://" + value : value);
+  if (!["https:", "http:"].includes(url.protocol) || url.username || url.password ||
+      url.pathname !== "/" || url.search || url.hash || url.hostname.includes("*")) {
+    throw new Error("ドメイン名だけを入力するか、URLに {id} を指定してください。");
+  }
+  return {url, domain: true, bare};
+}
+
+export function targetOrigins(rules) {
+  return rules.flatMap(({url, bare}) => (bare ? ["https:", "http:"] : [url.protocol])
+    .map(protocol => protocol + "//" + url.hostname + "/*"));
+}
+
 export function articleNumber(templates, address) {
   const url = new URL(address);
-  if (url.username || url.password) return null;
+  if (!["https:", "http:"].includes(url.protocol) || url.username || url.password) return null;
   const path = pathWithoutTrailingSlash(url.pathname);
   const matches = new Set();
   for (const rule of compileTemplates(templates)) {
+    if (rule.domain) {
+      if (rule.bare ? url.hostname !== rule.url.hostname : url.origin !== rule.url.origin) continue;
+      const values = aliases.flatMap(key => url.searchParams.getAll(key));
+      if (values.some(value => !validNumber.test(value))) return null;
+      for (const value of values) matches.add(value);
+      for (const [, number] of path.matchAll(/\/(?:kb|articles?)\/(?:kb[-_]?)?([0-9]{1,32})(?=\/|$)/gi)) {
+        matches.add(number);
+      }
+      continue;
+    }
     if (url.origin !== rule.url.origin ||
         !rule.required.every(([key, value]) => url.searchParams.getAll(key).includes(value))) continue;
     if (rule.pathPattern) {
