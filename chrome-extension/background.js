@@ -5,6 +5,18 @@ const host = "org.local_kb_manager.queue";
 
 const checkGeneration = new Map();
 const iconData = state => ({16: drawIcon(state, 16), 32: drawIcon(state, 32)});
+let installation;
+
+function getInstallation() {
+  installation ??= (async () => {
+    const {installationId} = await chrome.storage.local.get("installationId");
+    if (installationId) return installationId;
+    const id = crypto.randomUUID();
+    await chrome.storage.local.set({installationId: id});
+    return id;
+  })();
+  return installation;
+}
 
 void chrome.action.setIcon({imageData: iconData("inactive")}).catch(() => {});
 
@@ -37,7 +49,10 @@ async function appendShared(config, number, updatedAt) {
   const response = await fetch(url, {
     method: "POST", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(5000),
     headers: {"Content-Type": "application/json", Authorization: "Bearer " + config.queueToken},
-    body: JSON.stringify({number, updated_at: updatedAt}),
+    body: JSON.stringify({
+      number, updated_at: updatedAt, installation_id: await getInstallation(),
+      extension_version: chrome.runtime.getManifest().version,
+    }),
   });
   if (!response.ok) throw new Error("Queue request failed");
   return response.json();

@@ -12,13 +12,14 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
 
-from .importer import scan
+from .importer import now, scan
 from .queue import enqueue, prune_imported, queue_status
 from .search import search
+from .sources import origin_metadata, recent_sources, record_notice, save_nickname
 from .views import article, inventory, overview
 
 DB = Path(os.environ.get("VKI_DB", "data/database/vki.sqlite3"))
-SCHEMA = 5
+SCHEMA = 6
 STATIC = Path(__file__).with_name("static")
 
 
@@ -46,13 +47,17 @@ def migrate():
 
 
 class HealthHandler(BaseHTTPRequestHandler):
+    def authorized(self, token):
+        return bool(token) and hmac.compare_digest(
+            self.headers.get("Authorization", "").encode(), ("Bearer " + token).encode())
+
     def do_POST(self):
-        token = os.environ.get("VKI_SHARED_QUEUE_TOKEN", "")
+        source_admin = self.path == "/api/v1/sources/nickname"
+        token = os.environ.get("VKI_SOURCE_ADMIN_TOKEN" if source_admin else "VKI_SHARED_QUEUE_TOKEN", "")
         code, result = 404, {"error": "not_found"}
         self.close_connection = True
-        if self.path == "/api/v1/queue" and token:
-            authorization = self.headers.get("Authorization", "")
-            if not hmac.compare_digest(authorization.encode(), ("Bearer " + token).encode()):
+        if (self.path == "/api/v1/queue" or source_admin) and token:
+            if not self.authorized(token):
                 code, result = 401, {"error": "unauthorized"}
             else:
                 try:
@@ -61,12 +66,20 @@ class HealthHandler(BaseHTTPRequestHandler):
                         raise ValueError("Invalid request size")
                     self.connection.settimeout(5)
                     request = json.loads(self.rfile.read(length))
-                    zone_name = os.environ.get("VKI_DISPLAY_TZ")
-                    zone = ZoneInfo(zone_name) if zone_name else None
                     with closing(connect()) as db:
-                        state = enqueue(db, DB.with_name("pending-kb.txt"), request["number"],
-                                        request.get("updated_at"), zone)
-                    code, result = 200, {"status": state}
+                        if source_admin:
+                            save_nickname(db, request["ip"], request["nickname"])
+                            code, result = 200, {"status": "saved"}
+                        else:
+                            installation, version = origin_metadata(request)
+                            zone_name = os.environ.get("VKI_DISPLAY_TZ")
+                            zone = ZoneInfo(zone_name) if zone_name else None
+                            received_at = now()
+                            state = enqueue(db, DB.with_name("pending-kb.txt"), request["number"],
+                                            request.get("updated_at"), zone)
+                            record_notice(db, request["number"], received_at, self.client_address[0],
+                                          installation, version, state)
+                            code, result = 200, {"status": state}
                 except (KeyError, TypeError, ValueError):
                     code, result = 400, {"error": "invalid_parameters"}
                 except (OSError, sqlite3.Error):
@@ -100,6 +113,22 @@ class HealthHandler(BaseHTTPRequestHandler):
             except sqlite3.Error:
                 ready = False
             code, body = (200, b'{"status":"ready"}') if ready else (503, b'{"status":"unavailable"}')
+        elif path == "/api/v1/sources":
+            token = os.environ.get("VKI_SOURCE_ADMIN_TOKEN", "")
+            if not token:
+                code, body = 404, b'{"error":"not_found"}'
+            elif not self.authorized(token):
+                code, body = 401, b'{"error":"unauthorized"}'
+            else:
+                try:
+                    with closing(connect(read_only=True)) as db:
+                        params = parse_qs(route.query, max_num_fields=1)
+                        body = json.dumps(recent_sources(db, params.get("before", [""])[0])).encode()
+                    code = 200
+                except ValueError:
+                    code, body = 400, b'{"error":"invalid_parameters"}'
+                except sqlite3.Error:
+                    code, body = 503, b'{"error":"unavailable"}'
         elif path in {"/api/v1/search", "/api/v1/overview", "/api/v1/inventory"} or article_path:
             try:
                 params = {key: values[-1] for key, values in parse_qs(route.query, max_num_fields=16).items()}

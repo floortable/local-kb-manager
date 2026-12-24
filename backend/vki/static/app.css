@@ -48,6 +48,8 @@ article h2 { margin-top: .25rem; }
 .product-row meter::-moz-meter-bar { background: #2684a4; border-radius: 10px; }
 .product-more { margin-top: 1rem; border-top: 1px solid #e7edf1; }
 .product-more label { margin: .55rem 0 .75rem; }
+.source-admin form { margin: .65rem 0; }
+.notice-row { overflow-wrap: anywhere; padding: .3rem 0; }
 @media (max-width: 46rem) {
   .dashboard-columns { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .issue-row { grid-template-columns: minmax(0, 1fr); }

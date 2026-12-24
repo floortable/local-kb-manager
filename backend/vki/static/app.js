@@ -60,7 +60,7 @@ async function api(path, signal) {
 
 async function overviewScreen(root) {
   root.append(element("h1", "ダッシュボード"));
-  const {metrics, recent, products, import_issues: issues} = await api("overview");
+  const {metrics, recent, products, import_issues: issues, sources} = await api("overview");
   const grid = element("div", null, "grid");
   for (const [key, label] of Object.entries({
     articles: "登録KB", versions: "保存済みの版", changes: "内容変更",
@@ -90,9 +90,124 @@ async function overviewScreen(root) {
   }, "取り込み履歴はまだありません。"));
   root.append(grid, element("p", "最終ファイル確認 " + (metrics.last_file_check || "未確認"), "meta"));
   if (issues.length) root.append(issuePanel(issues));
+  root.append(sourcePanel(sources));
   const columns = element("div", null, "dashboard-columns");
   columns.append(productPanel(products), activity);
   root.append(columns);
+}
+
+function sourcePanel(sources) {
+  const section = panel("KBの登録経路");
+  const cards = element("div", null, "grid");
+  for (const [key, label] of Object.entries({
+    chrome_matched: "Chromeの取得依頼と照合",
+    other_or_unknown: "その他・経路不明",
+  })) {
+    const card = element("div", label, "metric");
+    card.append(element("strong", sources[key].toLocaleString("ja-JP")));
+    cards.append(card);
+  }
+  const admin = element("details", null, "source-admin");
+  admin.append(element("summary", "通知履歴とIPニックネーム"));
+  const access = element("form");
+  const label = element("label", "管理トークン");
+  const token = element("input");
+  token.type = "password";
+  token.required = true;
+  label.append(token);
+  access.append(label, element("button", "履歴を開く"));
+  const feedback = element("p", "", "meta");
+  feedback.setAttribute("role", "status");
+  const results = element("div");
+  let sessionToken = "";
+
+  async function request(path, payload) {
+    const headers = {Authorization: "Bearer " + sessionToken};
+    const options = {headers};
+    if (payload) {
+      headers["Content-Type"] = "application/json";
+      options.method = "POST";
+      options.body = JSON.stringify(payload);
+    }
+    const response = await fetch("/api/v1/sources" + path, options);
+    if (!response.ok) {
+      if (response.status === 401) throw new Error("管理トークンを確認してください。");
+      if (response.status === 404) throw new Error("通知履歴の管理機能が有効になっていません。");
+      throw new Error("通知履歴の操作に失敗しました。");
+    }
+    return response.json();
+  }
+
+  async function showNotices(before = "") {
+    try {
+      const {items, next_before: next} = await request(before ? "?before=" + encodeURIComponent(before) : "");
+      const editor = element("form");
+      field(editor, "ip", "IPアドレス", new URLSearchParams());
+      field(editor, "nickname", "ニックネーム（空欄で解除）", new URLSearchParams());
+      editor.append(element("button", "保存"));
+      editor.addEventListener("submit", async event => {
+        event.preventDefault();
+        try {
+          await request("/nickname", Object.fromEntries(new FormData(editor)));
+          await showNotices(before);
+          feedback.textContent = "ニックネームを保存しました。";
+        } catch (error) {
+          feedback.textContent = error.message;
+        }
+      });
+      const list = listing(items, item => {
+        const entry = element("div", null, "notice-row");
+        const label = item.nickname ? item.nickname + " · " + item.peer_ip : item.peer_ip;
+        const edit = element("button", label, "text-button");
+        edit.type = "button";
+        edit.addEventListener("click", () => {
+          editor.elements.ip.value = item.peer_ip;
+          editor.elements.nickname.value = item.nickname || "";
+          editor.elements.nickname.focus();
+        });
+        const installation = item.installation_id ?
+          "Chrome " + (item.extension_version || "") + " · " + item.installation_id : "クライアントIDなし";
+        const status = {queued: "新規依頼", pending: "依頼済み", refresh_queued: "再取得依頼",
+          refresh_pending: "再取得依頼済み", imported: "取得済み", not_comparable: "日時比較不可"};
+        entry.append(element("strong", "KB " + item.article_number), " · ", edit,
+          element("div", installation + " · " + (status[item.status] || item.status) +
+            " · " + item.received_at, "meta"));
+        return entry;
+      }, "通知履歴はまだありません。");
+      results.replaceChildren(editor, list);
+      if (next) {
+        const button = element("button", "以前の通知");
+        button.addEventListener("click", () => void showNotices(next));
+        results.append(button);
+      }
+      if (before) {
+        const button = element("button", "最新の通知");
+        button.addEventListener("click", () => void showNotices());
+        results.append(button);
+      }
+    } catch (error) {
+      results.replaceChildren();
+      feedback.textContent = error.message;
+    }
+  }
+
+  access.addEventListener("submit", event => {
+    event.preventDefault();
+    sessionToken = token.value.trim();
+    token.value = "";
+    feedback.textContent = "";
+    void showNotices();
+  });
+  admin.addEventListener("toggle", () => {
+    if (!admin.open) {
+      sessionToken = "";
+      results.replaceChildren();
+      feedback.textContent = "";
+    }
+  });
+  admin.append(access, feedback, results);
+  section.append(cards, element("p", "初回取り込みより前に届いた同じKB番号のChrome依頼を照合しています。", "meta"), admin);
+  return section;
 }
 
 function issuePanel(issues) {

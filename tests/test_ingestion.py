@@ -9,6 +9,7 @@ from unittest.mock import patch
 from vki.importer import archive_file, scan
 from vki.normalize import canonical, digest
 from vki.search import search
+from vki.sources import recent_sources, record_notice, save_nickname
 from vki.views import article, inventory, overview
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,10 +22,30 @@ class ImportTest(unittest.TestCase):
         self.db.execute("PRAGMA foreign_keys=ON")
         self.db.executescript((ROOT / "backend/vki/001.sql").read_text())
         self.db.executescript((ROOT / "backend/vki/005.sql").read_text())
+        self.db.executescript((ROOT / "backend/vki/006.sql").read_text())
         self.addCleanup(self.db.close)
 
     def count(self, table):
         return self.db.execute("SELECT count(*) FROM " + table).fetchone()[0]
+
+    def test_chrome_source_correlation_and_ip_nickname(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for article_number in ("101", "102"):
+                record = {"articleNumber": article_number, "title": "Example", "url": "https://example.org/kb",
+                          "products": [], "status": "ok", "parsed": True, "body": "Example"}
+                (root / f"{article_number}.json").write_text(json.dumps(record))
+            installation = "e2488668-1bd8-48ec-8cfa-cf45d6fc9960"
+            record_notice(self.db, "101", "2020-01-01", "192.0.2.5", installation, "1.7.0", "queued")
+            scan(self.db, root, None)
+            record_notice(self.db, "102", "2999-01-01", "192.0.2.5", installation, "1.7.0", "refresh_queued")
+            self.assertEqual(overview(self.db)["sources"], {"chrome_matched": 1, "other_or_unknown": 1})
+            save_nickname(self.db, "192.0.2.5", "検証PC")
+            notices = recent_sources(self.db)["items"]
+            self.assertEqual({item["nickname"] for item in notices}, {"検証PC"})
+            self.assertEqual(notices[0]["installation_id"], installation)
+            save_nickname(self.db, "192.0.2.5", "")
+            self.assertIsNone(recent_sources(self.db)["items"][0]["nickname"])
 
     def test_duplicate_local_import(self):
         with tempfile.TemporaryDirectory() as directory:

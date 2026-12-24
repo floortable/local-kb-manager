@@ -2,6 +2,8 @@
 import json
 import re
 
+from .sources import source_totals
+
 
 def rows(db, sql, args=()):
     return [dict(row) for row in db.execute(sql, args)]
@@ -53,7 +55,8 @@ def overview(db):
         FROM import_files f LEFT JOIN articles a ON a.article_number=f.article_number
         WHERE f.error IS NOT NULL ORDER BY f.checked_at DESC, f.path
     """)
-    return {"metrics": metrics, "recent": recent, "products": products, "import_issues": issues}
+    return {"metrics": metrics, "recent": recent, "products": products, "import_issues": issues,
+            "sources": source_totals(db)}
 
 
 def article(db, number, version_id=None):
