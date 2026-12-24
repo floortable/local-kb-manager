@@ -12,7 +12,7 @@ from vki.normalize import canonical, digest
 from vki.queue import prune_imported
 from vki.search import search
 from vki.sources import recent_sources, record_notice, save_nickname
-from vki.views import article, inventory, overview, registration_activity
+from vki.views import article, inventory, overview, registration_activity, update_activity
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -149,6 +149,14 @@ class ImportTest(unittest.TestCase):
             {"date": "2025-12-30", "count": 1},
             {"date": "2025-12-31", "count": 1},
             {"date": "2026-01-02", "count": 1},
+        ])
+        activity = update_activity(overview(self.db)["update_dates"], today=date(2026, 1, 3))
+        self.assertEqual(activity["days"][-5:], [
+            {"date": "2025-12-30", "count": 1},
+            {"date": "2025-12-31", "count": 1},
+            {"date": "2026-01-01", "count": 0},
+            {"date": "2026-01-02", "count": 1},
+            {"date": "2026-01-03", "count": 0},
         ])
         with self.assertRaises(ValueError):
             search(self.db, updated_date_from="2026-01-02", updated_date_to="2026-01-01")

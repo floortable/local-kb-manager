@@ -37,8 +37,18 @@ def registration_activity(db, today=None):
         SELECT substr(first_seen_at, 1, 10), count(*) FROM articles
         WHERE first_seen_at >= ? AND first_seen_at < ? GROUP BY 1
     """, (start.isoformat(), end.isoformat())).fetchall())
-    days = [(start + timedelta(days=offset)).isoformat() for offset in range(30)]
-    return {"timezone": "UTC", "days": [{"date": day, "count": counts.get(day, 0)} for day in days]}
+    return {"timezone": "UTC", "days": daily_window(counts, today)}
+
+
+def daily_window(counts, today):
+    days = [(today - timedelta(days=offset)).isoformat() for offset in range(29, -1, -1)]
+    return [{"date": day, "count": counts.get(day, 0)} for day in days]
+
+
+def update_activity(distribution, today=None):
+    today = today or datetime.now(timezone.utc).date()
+    counts = {item["date"]: item["count"] for item in distribution}
+    return {"days": daily_window(counts, today)}
 
 
 def update_date_distribution(db):
@@ -83,9 +93,10 @@ def overview(db, queue_path=None):
         FROM import_files f LEFT JOIN articles a ON a.article_number=f.article_number
         WHERE f.error IS NOT NULL ORDER BY f.checked_at DESC, f.path
     """)
+    update_dates = update_date_distribution(db)
     return {"metrics": metrics, "recent": recent, "products": products, "import_issues": issues,
             "sources": source_totals(db), "registration_activity": registration_activity(db),
-            "update_dates": update_date_distribution(db)}
+            "update_dates": update_dates, "update_activity": update_activity(update_dates)}
 
 
 def article(db, number, version_id=None):

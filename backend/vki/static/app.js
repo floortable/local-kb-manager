@@ -68,7 +68,7 @@ async function overviewScreen(root, params) {
   await Promise.all([search, overview.then(data => homeContents(home, data))]);
 }
 
-function homeContents(root, {metrics, recent, products, import_issues: issues, sources, registration_activity: registration}) {
+function homeContents(root, {metrics, recent, products, import_issues: issues, sources, update_activity: updates}) {
   const grid = element("div", null, "grid home-metrics");
   for (const [key, label] of Object.entries({
     articles: "登録KB", chrome_pending: "Chromeの取得候補", versions: "保存済みの版", changes: "内容変更",
@@ -113,7 +113,7 @@ function homeContents(root, {metrics, recent, products, import_issues: issues, s
   if (metrics.last_file_check) lastCheck.title = metrics.last_file_check;
   root.append(grid, lastCheck);
   if (issues.length) root.append(issuePanel(issues));
-  root.append(registrationPanel(registration));
+  root.append(updateActivityPanel(updates));
   const primary = element("div", null, "dashboard-columns");
   primary.append(activity, productPanel(products));
   const secondary = element("div", null, "dashboard-columns support-columns");
@@ -121,8 +121,8 @@ function homeContents(root, {metrics, recent, products, import_issues: issues, s
   root.append(primary, secondary);
 }
 
-function registrationPanel({days, timezone}) {
-  const section = panel("新規KBの登録ペース");
+function updateActivityPanel({days}) {
+  const section = panel("KB更新日別の件数");
   const header = element("div", null, "pace-header");
   const periods = element("div", null, "pace-periods");
   periods.setAttribute("role", "group");
@@ -147,20 +147,20 @@ function registrationPanel({days, timezone}) {
     const visible = days.slice(-length);
     const sum = visible.reduce((result, day) => result + day.count, 0);
     const largest = Math.max(1, ...visible.map(day => day.count));
-    total.replaceChildren(element("strong", sum.toLocaleString("ja-JP")), " 件を登録 · " + timezone + "集計");
+    total.replaceChildren(element("strong", sum.toLocaleString("ja-JP")), " 件 · 参照元の更新日で集計");
     const axis = element("div", null, "pace-axis meta");
     axis.setAttribute("aria-hidden", "true");
     axis.append(element("span", largest.toLocaleString("ja-JP")), element("span", "0"));
     const bars = element("div", null, "pace-bars");
     const showDay = (day, current) => {
-      detail.textContent = day.date + " · " + day.count.toLocaleString("ja-JP") + "件" + (current ? "（集計中）" : "");
+      detail.textContent = day.date + " · " + day.count.toLocaleString("ja-JP") + "件" + (current ? "（当日）" : "");
     };
     visible.forEach((day, index) => {
       const current = index === visible.length - 1;
       const column = element("div", null, "pace-column");
       const button = element("button", null, "pace-bar");
       button.type = "button";
-      const label = day.date + "：新規登録 " + day.count.toLocaleString("ja-JP") + "件" + (current ? "（集計中）" : "");
+      const label = day.date + "：KB更新 " + day.count.toLocaleString("ja-JP") + "件" + (current ? "（当日）" : "");
       button.title = label;
       button.setAttribute("aria-label", label);
       if (current) button.classList.add("pace-today");
