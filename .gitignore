@@ -1,0 +1,7 @@
+.DS_Store
+__pycache__/
+.env
+/data/
+/KB_Sample/
+/docs/PHASE1_IMPLEMENTATION_PLAN.md
+/docs/LOCAL_NOTES.md

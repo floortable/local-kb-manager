@@ -1,0 +1,38 @@
+x-app: &app
+  build: .
+  image: vki-local
+  user: "${VKI_UID:-1000}:${VKI_GID:-1000}"
+  environment:
+    VKI_DB: /data/database/vki.sqlite3
+    VKI_SCAN_SECONDS: "${VKI_SCAN_SECONDS:-300}"
+    VKI_DISPLAY_TZ: "${VKI_DISPLAY_TZ:-}"
+  volumes:
+    - "${VKI_DATABASE_DIR:-./data/database}:/data/database"
+
+services:
+  migrate:
+    <<: *app
+    command: migrate
+  kb-importer:
+    <<: *app
+    command: watch
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    volumes:
+      - "${VKI_DATABASE_DIR:-./data/database}:/data/database"
+      - "${VKI_INCOMING_DIR:-./data/incoming}:/data/incoming:ro"
+    restart: unless-stopped
+  kb-web:
+    <<: *app
+    command: serve
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:${VKI_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/readyz', timeout=2)"]
+      interval: 15s
+      timeout: 3s
+    restart: unless-stopped

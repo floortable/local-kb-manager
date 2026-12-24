@@ -1,0 +1,217 @@
+"use strict";
+
+const view = document.querySelector("#view");
+const kinds = {initial: "初回取得", content: "内容変更", metadata: "取得・メタデータ更新"};
+const states = {confirmed: "添付あり", unreported: "記載なし（未確認）", partial: "解析不完全"};
+let navigation = 0;
+
+function element(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text != null) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+
+function link(text, href) {
+  const node = element("a", text);
+  node.href = href;
+  return node;
+}
+
+function articleLink(number, title, version) {
+  const query = new URLSearchParams({number});
+  if (version) query.set("version", version);
+  return link(title, "#article?" + query);
+}
+
+function panel(title) {
+  const node = element("section", null, "panel");
+  node.append(element("h2", title));
+  return node;
+}
+
+function listing(items, render, empty) {
+  if (!items.length) return element("p", empty, "meta");
+  const list = element("ul");
+  for (const item of items) {
+    const line = element("li");
+    line.append(render(item));
+    list.append(line);
+  }
+  return list;
+}
+
+async function api(path) {
+  const response = await fetch("/api/v1/" + path);
+  if (!response.ok) {
+    const messages = {400: "検索条件を確認してください。", 404: "対象のKBまたは版が見つかりません。"};
+    throw new Error(messages[response.status] || "データを取得できませんでした。");
+  }
+  return response.json();
+}
+
+async function overviewScreen(root) {
+  root.append(element("h1", "ダッシュボード"));
+  const {metrics, recent, products} = await api("overview");
+  const grid = element("div", null, "grid");
+  for (const [key, label] of Object.entries({
+    articles: "登録KB", versions: "保存済みの版", changes: "内容変更", failed_fetches: "取得失敗",
+  })) {
+    const card = element("div", label, "metric");
+    card.append(element("strong", metrics[key].toLocaleString("ja-JP")));
+    grid.append(card);
+  }
+  const activity = panel("最近の取り込み");
+  activity.append(listing(recent, item => {
+    const row = element("span");
+    row.append(articleLink(item.article_number, "KB " + item.article_number + " · " + item.title, item.version_id),
+      element("span", " · " + kinds[item.kind] + " · 取込 " + item.ingested_at, "meta"));
+    return row;
+  }, "取り込み履歴はまだありません。"));
+  const byProduct = panel("製品別の登録KB");
+  byProduct.append(listing(products, item =>
+    link(item.name + " · " + item.articles + "件", "#search?" + new URLSearchParams({product: item.name})),
+  "製品データはまだありません。"));
+  root.append(grid, element("p", "最終ファイル確認 " + (metrics.last_file_check || "未確認") +
+    " · エラーのある入力ファイル " + metrics.files_with_errors + "件", "meta"), activity, byProduct);
+}
+
+function field(form, name, text, params, options) {
+  const label = element("label", text, name === "q" ? "wide" : "");
+  const control = element(options ? "select" : "input");
+  control.name = name;
+  if (options) {
+    for (const [value, caption] of Object.entries(options)) {
+      const option = element("option", caption);
+      option.value = value;
+      control.append(option);
+    }
+  }
+  control.value = params.get(name) || (name === "mode" ? "auto" : "");
+  label.append(control);
+  form.append(label);
+}
+
+async function searchScreen(root, params) {
+  root.append(element("h1", "KB検索"));
+  const form = element("form", null, "panel");
+  field(form, "q", "キーワード / KB番号", params);
+  field(form, "mode", "検索方式", params, {auto: "自動", kb_id: "KB番号", fulltext: "全文", substring: "部分一致"});
+  field(form, "product", "製品名", params);
+  field(form, "filename", "添付ファイル名", params);
+  field(form, "attachment_state", "添付状態", params, {"": "すべて", ...states});
+  const button = element("button", "検索");
+  button.type = "submit";
+  form.append(button);
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    const query = new URLSearchParams();
+    for (const [name, value] of new FormData(form)) if (value.trim()) query.set(name, value.trim());
+    location.hash = "search?" + query;
+  });
+  root.append(form);
+  const {items, page, has_more: hasMore} = await api("search?" + params);
+  if (!items.length) root.append(element("p", "該当するKBはありません。"));
+  for (const item of items) {
+    const card = element("article", null, "panel");
+    card.append(element("div", "KB " + item.article_number + " · " + states[item.attachment_state], "meta"));
+    const title = element("h2");
+    title.append(articleLink(item.article_number, item.title));
+    card.append(title, element("div", "KB更新 " + (item.updated_raw || "不明") +
+      " · 取得 " + (item.fetched_at || "不明"), "meta"));
+    root.append(card);
+  }
+  const controls = element("div", null, "pagination");
+  const pageLink = (label, target) => {
+    const query = new URLSearchParams(params);
+    query.set("page", target);
+    return link(label, "#search?" + query);
+  };
+  if (page > 1) controls.append(pageLink("前へ", page - 1));
+  controls.append(element("span", page + "ページ"));
+  if (hasMore) controls.append(pageLink("次へ", page + 1));
+  root.append(controls);
+}
+
+function sourceLink(url) {
+  try {
+    const target = new URL(url);
+    if (["https:", "http:"].includes(target.protocol)) return link("記事の参照元を開く", target.href);
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+async function articleScreen(root, params) {
+  const number = params.get("number") || "";
+  const versionId = params.get("version");
+  const data = await api("articles/" + encodeURIComponent(number) +
+    (versionId ? "?" + new URLSearchParams({version: versionId}) : ""));
+  const {version, fetch: dates} = data;
+  root.append(element("p", "KB " + number + " · " +
+    (version.public_id === data.current_version_id ? "現行版" : "過去版"), "meta"),
+  element("h1", version.title));
+  const source = sourceLink(version.url);
+  if (source) root.append(source);
+  root.append(element("p", (data.products.join(" / ") || "製品記載なし") +
+    " · KB更新 " + (dates.updated_raw || "不明") +
+    " · 取得 " + (dates.fetched_at || "不明"), "meta"));
+  const body = panel("本文");
+  for (const section of data.sections) {
+    if (section.heading) body.append(element("h3", section.heading));
+    body.append(element("pre", section.text));
+  }
+  const attachments = panel("添付情報");
+  attachments.append(element("p", states[version.attachment_state]));
+  if (data.attachments.length) attachments.append(listing(data.attachments, item =>
+    element("span", (item.filename || "ファイル名不明") +
+      (item.display_updated_time ? " · " + item.display_updated_time : "")), ""));
+  const versions = panel("保存済みの版");
+  versions.append(listing(data.versions, item =>
+    articleLink(number,
+      (item.fetched_at || item.ingested_at) + (item.version_id === data.current_version_id ? " · 現行版" : ""),
+      item.version_id), "保存済みの版はありません。"));
+  const history = panel("変更履歴");
+  history.append(listing(data.changes, change => {
+    const detail = element("details");
+    detail.append(element("summary", kinds[change.kind] + " · " + (change.fetched_at || change.ingested_at)),
+      articleLink(number, "変更後の版", change.to_version_id));
+    if (change.from_version_id) {
+      detail.append(" · ", articleLink(number, "変更前の版", change.from_version_id));
+    }
+    const labels = {title: "タイトル", url: "URL", products: "製品", attachments: "添付情報",
+      attachment_state: "添付状態", updated_time: "KB更新日時"};
+    for (const [key, caption] of Object.entries(labels)) {
+      if (change.diff[key]) {
+        const [before, after] = change.diff[key];
+        const display = value => value == null ? "—" : typeof value === "string" ? value : JSON.stringify(value);
+        detail.append(element("p", caption + "　" + display(before) + " → " + display(after)));
+      }
+    }
+    if (change.diff.body?.length) detail.append(element("pre", change.diff.body.join("\n"), "diff"));
+    return detail;
+  }, "変更履歴はありません。"));
+  root.append(versions, body, attachments, history);
+}
+
+async function render() {
+  const generation = ++navigation;
+  const [screen, query] = location.hash.slice(1).split("?", 2);
+  const root = element("div");
+  view.replaceChildren(root);
+  root.setAttribute("aria-busy", "true");
+  try {
+    if (screen === "search") await searchScreen(root, new URLSearchParams(query));
+    else if (screen === "article") await articleScreen(root, new URLSearchParams(query));
+    else await overviewScreen(root);
+  } catch (error) {
+    root.append(element("p", error.message || "読み込みに失敗しました。", "error"));
+  } finally {
+    root.removeAttribute("aria-busy");
+    if (generation === navigation) window.scrollTo(0, 0);
+  }
+}
+
+window.addEventListener("hashchange", render);
+render();

@@ -1,0 +1,133 @@
+import argparse
+import json
+import logging
+import os
+import re
+import sqlite3
+import time
+from contextlib import closing
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+from zoneinfo import ZoneInfo
+
+from .importer import scan
+from .search import search
+from .views import article, overview
+
+DB = Path(os.environ.get("VKI_DB", "data/database/vki.sqlite3"))
+SCHEMA = 2
+STATIC = Path(__file__).with_name("static")
+
+
+def connect(read_only=False):
+    target = DB.resolve().as_uri() + "?mode=ro" if read_only else str(DB)
+    db = sqlite3.connect(target, uri=read_only, timeout=5)
+    db.row_factory = sqlite3.Row
+    db.execute("PRAGMA foreign_keys=ON")
+    return db
+
+
+def schema_version(db):
+    return db.execute("PRAGMA user_version").fetchone()[0]
+
+
+def migrate():
+    with closing(connect()) as db:
+        version = schema_version(db)
+        if not 0 <= version <= SCHEMA:
+            raise RuntimeError(f"Unsupported schema {version}")
+        db.execute("PRAGMA journal_mode=WAL")
+        for revision in range(version + 1, SCHEMA + 1):
+            sql = Path(__file__).with_name(f"{revision:03}.sql").read_text(encoding="utf-8")
+            db.executescript("BEGIN IMMEDIATE;\n" + sql + "\nCOMMIT;")
+
+
+class HealthHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        route = urlsplit(self.path)
+        path = route.path
+        content_type = "application/json"
+        article_path = re.fullmatch(r"/api/v1/articles/([0-9]{1,32})", path)
+        if path in {"/", "/app.js", "/app.css"}:
+            filename, content_type = {
+                "/": ("index.html", "text/html; charset=utf-8"),
+                "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+                "/app.css": ("app.css", "text/css; charset=utf-8"),
+            }[path]
+            code, body = 200, (STATIC / filename).read_bytes()
+        elif path == "/healthz":
+            code, body = 200, b'{"status":"ok"}'
+        elif path == "/readyz":
+            try:
+                with closing(connect(read_only=True)) as db:
+                    ready = schema_version(db) == SCHEMA
+            except sqlite3.Error:
+                ready = False
+            code, body = (200, b'{"status":"ready"}') if ready else (503, b'{"status":"unavailable"}')
+        elif path in {"/api/v1/search", "/api/v1/overview"} or article_path:
+            try:
+                params = {key: values[-1] for key, values in parse_qs(route.query, max_num_fields=16).items()}
+                with closing(connect(read_only=True)) as db:
+                    db.execute("BEGIN")
+                    if article_path:
+                        result = article(db, article_path[1], params.get("version"))
+                    elif path == "/api/v1/overview":
+                        result = overview(db)
+                    else:
+                        result = search(db, **params)
+                code, body = ((200, json.dumps(result).encode()) if result is not None
+                              else (404, b'{"error":"not_found"}'))
+            except (ValueError, TypeError):
+                code, body = 400, b'{"error":"invalid_search_parameters"}'
+            except sqlite3.Error:
+                code, body = 503, b'{"status":"unavailable"}'
+        else:
+            code, body = 404, b'{"status":"not_found"}'
+        self.send_response(code)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "default-src 'self'; object-src 'none'; frame-ancestors 'none'")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_request(self, code="-", size="-"):
+        # Search queries may contain private technical identifiers.
+        self.log_message("%s %s", self.command, code)
+
+
+def main():
+    logging.basicConfig(level=logging.INFO)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("command", choices=("migrate", "scan", "watch", "serve"))
+    parser.add_argument("--incoming", type=Path, default=Path("/data/incoming"))
+    args = parser.parse_args()
+    if args.command == "migrate":
+        migrate()
+        return
+    if args.command == "serve":
+        with ThreadingHTTPServer(("0.0.0.0", 8080), HealthHandler) as server:
+            server.serve_forever()
+        return
+    zone_name = os.environ.get("VKI_DISPLAY_TZ")
+    zone = ZoneInfo(zone_name) if zone_name else None
+    interval = max(1, int(os.environ.get("VKI_SCAN_SECONDS", "300")))
+    with closing(connect()) as db:
+        if schema_version(db) != SCHEMA:
+            raise RuntimeError("Run migrate before importing")
+        while True:
+            try:
+                scan(db, args.incoming, zone)
+            except (OSError, sqlite3.OperationalError):
+                if args.command == "scan":
+                    raise
+                logging.error("Scan failed. Retrying at next interval.")
+            if args.command == "scan":
+                return
+            time.sleep(interval)
+
+
+if __name__ == "__main__":
+    main()
