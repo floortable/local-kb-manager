@@ -113,6 +113,8 @@ class ImportTest(unittest.TestCase):
         self.assertEqual((last["total_items"], last["total_pages"], last["has_more"]), (51, 2, False))
         self.assertEqual(search(self.db, "keyword", product=" select ")["total_items"], 54)
         self.assertEqual(search(self.db, product="plus")["total_items"], 3)
+        self.assertEqual(search(self.db, "keyword", product=["Selected", "Selected Plus"])["total_items"], 54)
+        self.assertEqual(search(self.db, product=["Selected Plus", "Unknown"])["total_items"], 3)
         self.assertEqual(search(self.db, "missing")["total_pages"], 0)
 
     def test_search_and_top_order_by_source_update_before_fetch_time(self):
@@ -140,6 +142,11 @@ class ImportTest(unittest.TestCase):
         recent = overview(self.db)["recent"]
         self.assertEqual([row["article_number"] for row in recent], expected)
         self.assertEqual(recent[0]["updated_raw"], "01-02-2026 09:00")
+        filtered = search(self.db, "keyword", updated_date_from="2025-12-31", updated_date_to="2026-01-02")
+        self.assertEqual([row["article_number"] for row in filtered["items"]], ["120", "110"])
+        self.assertEqual(search(self.db, updated_date_to="2025-12-30")["total_items"], 1)
+        with self.assertRaises(ValueError):
+            search(self.db, updated_date_from="2026-01-02", updated_date_to="2026-01-01")
 
     def test_duplicate_local_import(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -148,7 +148,10 @@ class HealthHandler(BaseHTTPRequestHandler):
                     code, body = 503, b'{"error":"unavailable"}'
         elif path in {"/api/v1/search", "/api/v1/overview", "/api/v1/inventory"} or article_path:
             try:
-                params = {key: values[-1] for key, values in parse_qs(route.query, max_num_fields=16).items()}
+                values = parse_qs(route.query, max_num_fields=128 if path == "/api/v1/search" else 16)
+                params = {key: entries[-1] for key, entries in values.items()}
+                if path == "/api/v1/search" and len(values.get("product", [])) > 1:
+                    params["product"] = values["product"]
                 with closing(connect(read_only=True)) as db:
                     db.execute("BEGIN")
                     if article_path:

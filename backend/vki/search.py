@@ -1,4 +1,5 @@
 import re
+from datetime import date
 from string import ascii_lowercase, digits
 from uuid import uuid4
 
@@ -18,6 +19,18 @@ KB_UPDATE_ORDER = """
                     substr(trim(f.updated_raw), 4, 2) || substr(trim(f.updated_raw), 11))
         END
     ) DESC, f.fetched_at DESC, a.id DESC
+"""
+KB_UPDATE_DAY = """
+    coalesce(
+        CASE
+            WHEN trim(f.updated_raw) GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*'
+                THEN date(substr(trim(f.updated_raw), 1, 10))
+            WHEN trim(f.updated_raw) GLOB '[0-9][0-9]-[0-9][0-9]-[0-9][0-9][0-9][0-9] [0-9][0-9]:[0-9][0-9]'
+                THEN date(substr(trim(f.updated_raw), 7, 4) || '-' ||
+                    substr(trim(f.updated_raw), 1, 2) || '-' || substr(trim(f.updated_raw), 4, 2))
+        END,
+        date(f.updated_at)
+    )
 """
 
 
@@ -95,13 +108,15 @@ def short_literal_excerpt(text, query, start, end):
 
 def search(db, q="", mode="auto", product="", fetched_from="", fetched_to="",
            updated_from="", updated_to="", attachment_state="", filename="", page="1", limit="50",
-           prefix="0"):
+           prefix="0", updated_date_from="", updated_date_to=""):
     if mode not in {"auto", "kb_id", "fulltext", "substring"}:
         raise ValueError("Unknown mode")
     if prefix not in {"0", "1"}:
         raise ValueError("Invalid prefix option")
     use_prefix = prefix == "1" and bool(q) and not q[-1].isspace()
-    if any(len(value) > 512 or "\0" in value for value in (q, product, filename)):
+    product_values = product if isinstance(product, list) else [product]
+    if len(product_values) > 100 or any(len(value) > 512 or "\0" in value
+                                       for value in (q, filename, *product_values)):
         raise ValueError("Invalid query")
     page, limit = int(page), int(limit)
     if not 1 <= page <= 10000 or not 1 <= limit <= 100:
@@ -140,7 +155,14 @@ def search(db, q="", mode="auto", product="", fetched_from="", fetched_to="",
         else:
             where.append("(instr(lower(v.title), lower(?)) OR instr(lower(v.body_text), lower(?)))")
             args.extend((q, q))
-    if product := product.strip():
+    if isinstance(product, list):
+        products = list(dict.fromkeys(value.strip() for value in product if value.strip()))
+        if products:
+            placeholders = ",".join("?" for _ in products)
+            where.append("EXISTS (SELECT 1 FROM article_products p WHERE p.version_id=v.id "
+                         f"AND p.origin='official' AND p.product_name IN ({placeholders}))")
+            args.extend(products)
+    elif product := product.strip():
         exact_product = db.execute("""
             SELECT 1 FROM article_products p JOIN articles a ON a.current_version_id=p.version_id
             WHERE p.product_name=? AND p.origin='official' LIMIT 1
@@ -158,6 +180,15 @@ def search(db, q="", mode="auto", product="", fetched_from="", fetched_to="",
         where.append("EXISTS (SELECT 1 FROM article_attachments t WHERE t.version_id=v.id "
                      "AND instr(lower(t.filename),lower(?)))")
         args.append(filename)
+    if updated_date_from and updated_date_to and updated_date_from > updated_date_to:
+        raise ValueError("Update date range is reversed")
+    for operator, value in ((">=", updated_date_from), ("<=", updated_date_to)):
+        if value:
+            day = date.fromisoformat(value)
+            if day.isoformat() != value:
+                raise ValueError("Expected a calendar date")
+            where.append(f"{KB_UPDATE_DAY}{operator}?")
+            args.append(value)
     for column, operator, value in (
         ("f.fetched_at", ">=", fetched_from), ("f.fetched_at", "<", fetched_to),
         ("f.updated_at", ">=", updated_from), ("f.updated_at", "<", updated_to),

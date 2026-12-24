@@ -445,96 +445,73 @@ function field(form, name, text, params, options) {
   return control;
 }
 
-function productAutocomplete(input, overview) {
-  const label = input.parentElement;
-  const wrapper = element("div", null, "product-combobox");
-  const list = element("ul", null, "product-options");
-  list.id = "product-suggestions";
-  list.hidden = true;
-  list.setAttribute("role", "listbox");
-  list.setAttribute("aria-label", "製品名の候補");
-  label.replaceWith(wrapper);
-  wrapper.append(label, list);
-  input.placeholder = "製品名の一部を入力";
-  input.autocomplete = "off";
-  input.setAttribute("role", "combobox");
-  input.setAttribute("aria-autocomplete", "list");
-  input.setAttribute("aria-controls", list.id);
-  input.setAttribute("aria-expanded", "false");
-
+function productFilters(overview, initial, changed) {
+  const wrapper = element("fieldset", null, "filter-block product-filter");
+  wrapper.append(element("legend", "製品"));
+  const input = element("input");
+  input.type = "search";
+  input.placeholder = "製品名の一部で候補を絞り込み";
+  input.setAttribute("aria-label", "製品候補を検索");
+  const count = element("span", "", "meta");
+  const top = element("div", null, "product-filter-tools");
+  top.append(input, count);
+  const list = element("div", null, "product-choices");
+  list.append(element("p", "製品を読み込み中…", "meta"));
+  wrapper.append(top, list);
   const fold = value => value.normalize("NFKC").toLocaleLowerCase();
+  const selected = new Set(initial);
   let catalog = [];
-  let matches = [];
-  let active = -1;
-
-  function close() {
-    list.hidden = true;
-    active = -1;
-    input.setAttribute("aria-expanded", "false");
-    input.removeAttribute("aria-activedescendant");
-  }
-
-  function select(name) {
-    input.value = name;
-    input.focus();
-    input.dispatchEvent(new Event("input", {bubbles: true}));
-    close();
+  let loaded = false;
+  function selectionChanged() {
+    count.textContent = selected.size ? selected.size + "件選択中" : "指定なし";
+    for (const control of list.querySelectorAll("input")) {
+      control.checked = selected.has(control.value);
+      control.disabled = selected.size >= 100 && !control.checked;
+    }
   }
 
   function refresh() {
+    if (!loaded) return;
     const query = fold(input.value.trim());
-    matches = catalog.filter(item => item.key.includes(query)).toSorted((a, b) =>
+    const matches = catalog.filter(item => item.key.includes(query)).sort((a, b) =>
       Number(b.key.startsWith(query)) - Number(a.key.startsWith(query)) || a.name.localeCompare(b.name, "ja"));
-    matches = matches.slice(0, 30);
-    close();
     list.replaceChildren();
-    if (!matches.length || document.activeElement !== input) return;
-    matches.forEach((item, index) => {
-      const option = element("li", item.name);
-      option.id = list.id + "-" + index;
-      option.setAttribute("role", "option");
-      option.setAttribute("aria-selected", "false");
-      option.addEventListener("pointerdown", event => event.preventDefault());
-      option.addEventListener("click", () => select(item.name));
-      list.append(option);
-    });
-    list.hidden = false;
-    input.setAttribute("aria-expanded", "true");
+    if (!matches.length) list.append(element("p", query ? "一致する製品がありません。" : "登録済みの製品がありません。", "meta"));
+    for (const {name} of matches) {
+      const label = element("label", null, "product-choice");
+      const checkbox = element("input");
+      checkbox.type = "checkbox";
+      checkbox.value = name;
+      checkbox.addEventListener("change", () => {
+        if (checkbox.checked) selected.add(name);
+        else selected.delete(name);
+        selectionChanged();
+        changed();
+      });
+      label.append(checkbox, element("span", name));
+      list.append(label);
+    }
+    selectionChanged();
   }
 
-  input.addEventListener("focus", refresh);
-  input.addEventListener("blur", close);
   input.addEventListener("input", event => {
     if (!event.isComposing) refresh();
   });
-  input.addEventListener("compositionstart", close);
   input.addEventListener("compositionend", refresh);
   input.addEventListener("keydown", event => {
-    if (event.isComposing) return;
-    if (event.key === "Escape" && !list.hidden) {
-      event.preventDefault();
-      close();
-    } else if (event.key === "Enter" && !list.hidden && active >= 0) {
-      event.preventDefault();
-      select(matches[active].name);
-    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      if (list.hidden) refresh();
-      if (list.hidden) return;
-      event.preventDefault();
-      if (active >= 0) list.children[active].setAttribute("aria-selected", "false");
-      const step = event.key === "ArrowDown" ? 1 : -1;
-      active = active < 0 ? (step > 0 ? 0 : matches.length - 1) :
-        (active + step + matches.length) % matches.length;
-      const option = list.children[active];
-      option.setAttribute("aria-selected", "true");
-      input.setAttribute("aria-activedescendant", option.id);
-      option.scrollIntoView({block: "nearest"});
-    }
+    if (event.key === "Enter" && !event.isComposing) event.preventDefault();
   });
   void overview.then(({products}) => {
     catalog = products.map(({name}) => ({name, key: fold(name)}));
-    if (document.activeElement === input) refresh();
-  }).catch(() => {});
+    loaded = true;
+    refresh();
+  }).catch(() => list.replaceChildren(element("p", "製品一覧を読み込めませんでした。", "meta")));
+  selectionChanged();
+  return {
+    wrapper, selected,
+    remove(name) { selected.delete(name); selectionChanged(); },
+    clear() { selected.clear(); input.value = ""; selectionChanged(); refresh(); },
+  };
 }
 
 async function searchScreen(root, params, home, overview) {
@@ -554,28 +531,88 @@ async function searchScreen(root, params, home, overview) {
   summary.type = "button";
   summary.setAttribute("aria-expanded", "false");
   summary.setAttribute("aria-controls", "search-filters");
-  const filters = element("div", null, "search-filter-fields");
+  const filters = element("div", null, "advanced-filters");
   filters.id = "search-filters";
   filters.hidden = true;
   summary.addEventListener("click", () => {
     filters.hidden = !filters.hidden;
     summary.setAttribute("aria-expanded", String(!filters.hidden));
   });
-  field(filters, "mode", "検索方式", params, {auto: "自動", kb_id: "KB番号", fulltext: "全文", substring: "部分一致"});
-  productAutocomplete(field(filters, "product", "製品名", params), overview);
-  field(filters, "filename", "添付ファイル名", params);
-  field(filters, "attachment_state", "添付状態", params, {"": "すべて", ...states});
-  field(filters, "limit", "1ページの表示件数", params, {25: "25件", 50: "50件", 100: "100件"});
-  filters.querySelector('select[name="limit"]').value = params.get("limit") || "50";
-  const filterCount = query => ["mode", "product", "filename", "attachment_state"].filter(
-    key => query.get(key) && query.get(key) !== "auto").length;
+  const picker = productFilters(overview, params.getAll("product"), () => schedule(0));
+  const groups = element("div", null, "filter-blocks");
+  const dates = element("fieldset", null, "filter-block");
+  dates.append(element("legend", "KB更新日"));
+  const dateFields = element("div", null, "filter-field-row");
+  const startDate = field(dateFields, "updated_date_from", "開始日", params);
+  const endDate = field(dateFields, "updated_date_to", "終了日", params);
+  startDate.type = endDate.type = "date";
+  dates.append(dateFields);
+  const attachments = element("fieldset", null, "filter-block");
+  attachments.append(element("legend", "添付ファイル"));
+  const attachFields = element("div", null, "filter-field-row");
+  const filename = field(attachFields, "filename", "ファイル名", params);
+  const attachment = field(attachFields, "attachment_state", "添付状態", params, {"": "すべて", ...states});
+  attachments.append(attachFields);
+  const display = element("fieldset", null, "filter-block");
+  display.append(element("legend", "検索と表示"));
+  const displayFields = element("div", null, "filter-field-row");
+  const modeLabels = {auto: "自動", kb_id: "KB番号", fulltext: "全文", substring: "部分一致"};
+  const mode = field(displayFields, "mode", "検索方式", params, modeLabels);
+  const limit = field(displayFields, "limit", "1ページの表示件数", params, {25: "25件", 50: "50件", 100: "100件"});
+  limit.value = params.get("limit") || "50";
+  display.append(displayFields);
+  groups.append(dates, attachments, display);
+  filters.append(picker.wrapper, groups);
+  const chips = element("div", null, "filter-chips");
+  chips.setAttribute("aria-label", "適用中の詳細条件");
+  function selectedFilters(query) {
+    const result = query.getAll("product").map(name => [name, () => picker.remove(name)]);
+    if (query.has("updated_date_from") || query.has("updated_date_to")) {
+      result.push(["KB更新日 " + (query.get("updated_date_from") || "") + " 〜 " +
+        (query.get("updated_date_to") || ""), () => { startDate.value = endDate.value = ""; }]);
+    }
+    if (query.get("filename")) result.push(["ファイル名 " + query.get("filename"), () => { filename.value = ""; }]);
+    if (query.get("attachment_state")) result.push([
+      states[query.get("attachment_state")] || "添付状態", () => { attachment.value = ""; },
+    ]);
+    if (query.get("mode") && query.get("mode") !== "auto") result.push([
+      modeLabels[query.get("mode")] || "検索方式", () => { mode.value = "auto"; },
+    ]);
+    return result;
+  }
   const updateSummary = query => {
-    const count = filterCount(query);
-    summary.textContent = count ? "詳細条件（" + count + "件設定）" : "詳細条件";
+    const active = selectedFilters(query);
+    summary.textContent = active.length ? "詳細条件（" + active.length + "）" : "詳細条件";
+    chips.replaceChildren();
+    chips.hidden = !active.length;
+    if (!active.length) return;
+    for (const [label, remove] of active) {
+      const chip = element("button", null, "filter-chip");
+      chip.type = "button";
+      chip.setAttribute("aria-label", label + "を解除");
+      const mark = element("span", "×");
+      mark.setAttribute("aria-hidden", "true");
+      chip.append(element("span", label), mark);
+      chip.addEventListener("click", () => {
+        remove();
+        summary.focus();
+        schedule(0);
+      });
+      chips.append(chip);
+    }
+    const clear = element("button", "詳細条件をクリア", "text-button");
+    clear.type = "button";
+    clear.addEventListener("click", () => {
+      for (const [, remove] of active) remove();
+      picker.clear();
+      summary.focus();
+      schedule(0);
+    });
+    chips.append(clear);
   };
   updateSummary(params);
   primary.append(summary);
-  form.append(primary, filters);
+  form.append(primary, chips, filters);
   const status = element("p", "", "meta result-status");
   status.setAttribute("role", "status");
   const results = element("section");
@@ -587,6 +624,8 @@ async function searchScreen(root, params, home, overview) {
   const formQuery = () => {
     const query = new URLSearchParams(params);
     query.delete("page");
+    query.delete("product");
+    for (const product of picker.selected) query.append("product", product);
     for (const [name, value] of new FormData(form)) {
       const isDefault = (name === "mode" && value === "auto") || (name === "limit" && value === "50");
       if (value.trim() && !isDefault) query.set(name, value);
@@ -596,7 +635,7 @@ async function searchScreen(root, params, home, overview) {
   };
   async function update(query) {
     if (!root.isConnected) return;
-    const hasQuery = query.get("q")?.trim() || filterCount(query) ||
+    const hasQuery = query.get("q")?.trim() || selectedFilters(query).length ||
       ["fetched_from", "fetched_to", "updated_from", "updated_to"].some(key => query.has(key));
     home.hidden = Boolean(hasQuery);
     status.hidden = results.hidden = !hasQuery;
@@ -612,6 +651,10 @@ async function searchScreen(root, params, home, overview) {
     status.textContent = "検索中…";
     results.setAttribute("aria-busy", "true");
     try {
+      if (query.has("updated_date_from") && query.has("updated_date_to") &&
+          query.get("updated_date_from") > query.get("updated_date_to")) {
+        throw new Error("KB更新日の終了日を開始日以降にしてください。");
+      }
       const response = await api("search?" + request, signal);
       if (signal.aborted || !root.isConnected) return;
       renderResults(results, query, response);
@@ -636,16 +679,19 @@ async function searchScreen(root, params, home, overview) {
     history.replaceState(null, "", lastHome);
     timer = setTimeout(() => update(query), delay);
   }
-  form.addEventListener("compositionstart", () => {
+  form.addEventListener("compositionstart", event => {
+    if (picker.wrapper.contains(event.target)) return;
     composing = true;
     clearTimeout(timer);
     pending?.abort();
   });
-  form.addEventListener("compositionend", () => {
+  form.addEventListener("compositionend", event => {
+    if (picker.wrapper.contains(event.target)) return;
     composing = false;
     schedule(150);
   });
   form.addEventListener("input", event => {
+    if (picker.wrapper.contains(event.target)) return;
     if (!composing && !event.isComposing) schedule(event.target.tagName === "SELECT" ? 0 : 150);
   });
   form.addEventListener("submit", event => {
