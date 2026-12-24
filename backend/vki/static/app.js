@@ -514,6 +514,146 @@ function productFilters(overview, initial, changed) {
   };
 }
 
+function dateRangeFilter(section, dateFields, startDate, endDate, overview) {
+  const millisecondsPerDay = 86_400_000;
+  const dayNumber = value => Date.parse(value + "T00:00:00Z") / millisecondsPerDay;
+  const dateString = day => new Date(day * millisecondsPerDay).toISOString().slice(0, 10);
+  const number = new Intl.NumberFormat("ja-JP");
+  const total = element("p", "更新日を読み込み中…", "update-range-total");
+  const chart = element("div", null, "update-range-histogram");
+  const detail = element("p", "", "meta update-bucket-detail");
+  detail.setAttribute("aria-live", "polite");
+  const graphic = element("div", null, "update-range-graphic");
+  graphic.hidden = true;
+  const track = element("div", null, "update-range-track");
+  const fill = element("div", null, "update-range-fill");
+  track.append(fill);
+  const handles = ["開始日", "終了日"].map(label => {
+    const input = element("input");
+    input.type = "range";
+    input.step = "1";
+    input.setAttribute("aria-label", "KB更新日の" + label);
+    track.append(input);
+    return input;
+  });
+  const ends = element("div", null, "meta update-range-ends");
+  const tableDetails = element("details", null, "update-range-table");
+  const table = element("table");
+  const headers = element("tr");
+  for (const heading of ["更新期間", "登録KB"]) {
+    const cell = element("th", heading);
+    cell.scope = "col";
+    headers.append(cell);
+  }
+  const body = element("tbody");
+  const head = element("thead");
+  head.append(headers);
+  table.append(head, body);
+  tableDetails.append(element("summary", "期間別の件数一覧"), table);
+  graphic.append(chart, track, ends, detail, tableDetails);
+  section.append(total, graphic, dateFields);
+  let points = [];
+  let first, last;
+  let buckets = [];
+
+  function paint() {
+    if (!points.length) return;
+    const start = startDate.value ? dayNumber(startDate.value) : first;
+    const end = endDate.value ? dayNumber(endDate.value) : last;
+    const clamp = day => Math.min(last, Math.max(first, day));
+    const ratio = day => last === first ? 0 : (clamp(day) - first) * 100 / (last - first);
+    handles[0].value = String(clamp(start));
+    handles[1].value = String(clamp(end));
+    handles[0].setAttribute("aria-valuetext", dateString(clamp(start)));
+    handles[1].setAttribute("aria-valuetext", dateString(clamp(end)));
+    fill.style.left = Math.min(ratio(start), ratio(end)) + "%";
+    fill.style.right = 100 - Math.max(ratio(start), ratio(end)) + "%";
+    const count = points.reduce((sum, item) => sum + (item.day >= start && item.day <= end ? item.count : 0), 0);
+    total.replaceChildren("選択期間の登録KB ", element("strong", number.format(count) + "件"));
+    for (const bucket of buckets) {
+      bucket.button.classList.toggle("outside-range", bucket.end < start || bucket.start > end);
+    }
+  }
+
+  function pick(index) {
+    const value = Number(handles[index].value);
+    const other = Number(handles[1 - index].value);
+    const day = index === 0 ? Math.min(value, other) : Math.max(value, other);
+    const field = index === 0 ? startDate : endDate;
+    const bound = index === 0 ? first : last;
+    field.value = day === bound ? "" : dateString(day);
+    field.dispatchEvent(new Event("input", {bubbles: true}));
+  }
+
+  handles.forEach((input, index) => input.addEventListener("input", event => {
+    event.stopPropagation();
+    pick(index);
+  }));
+  track.addEventListener("click", event => {
+    if (event.target !== track || !points.length || first === last) return;
+    const {left, width} = track.getBoundingClientRect();
+    const fraction = Math.min(1, Math.max(0, (event.clientX - left) / width));
+    const day = Math.round(first + fraction * (last - first));
+    const low = Number(handles[0].value);
+    const high = Number(handles[1].value);
+    const index = low === high ? Number(day > high) : Number(day - low > high - day);
+    handles[index].value = String(day);
+    handles[index].focus();
+    pick(index);
+  });
+  startDate.addEventListener("input", paint);
+  endDate.addEventListener("input", paint);
+  void overview.then(({update_dates: distribution}) => {
+    points = distribution.map(item => ({day: dayNumber(item.date), count: item.count}));
+    if (!points.length) {
+      total.textContent = "更新日が記録されたKBはありません。";
+      return;
+    }
+    first = points[0].day;
+    last = points.at(-1).day;
+    for (const input of handles) {
+      input.min = String(first);
+      input.max = String(last);
+      input.disabled = first === last;
+    }
+    ends.append(element("span", dateString(first)), element("span", dateString(last)));
+    const span = last - first + 1;
+    const bucketCount = Math.min(12, span);
+    buckets = Array.from({length: bucketCount}, (_, index) => {
+      const start = first + Math.floor(index * span / bucketCount);
+      const end = first + Math.floor((index + 1) * span / bucketCount) - 1;
+      const count = points.reduce((sum, item) => sum + (item.day >= start && item.day <= end ? item.count : 0), 0);
+      const period = start === end ? dateString(start) : dateString(start) + " 〜 " + dateString(end);
+      return {start, end, period, count};
+    });
+    const largest = Math.max(1, ...buckets.map(bucket => bucket.count));
+    for (const bucket of buckets) {
+      const button = element("button", null, "update-bucket");
+      button.type = "button";
+      const caption = bucket.period + "：" + number.format(bucket.count) + "件";
+      button.setAttribute("aria-label", caption);
+      button.title = caption;
+      const bar = element("span", null, "update-bucket-bar");
+      const plot = element("span", null, "update-bucket-plot");
+      bar.style.height = Math.max(3, bucket.count * 100 / largest) + "%";
+      plot.append(bar);
+      button.append(element("span", number.format(bucket.count), "update-bucket-count"), plot);
+      for (const event of ["mouseenter", "focus", "click"]) {
+        button.addEventListener(event, () => { detail.textContent = caption; });
+      }
+      chart.append(button);
+      bucket.button = button;
+      const row = element("tr");
+      row.append(element("td", bucket.period), element("td", number.format(bucket.count) + "件"));
+      body.append(row);
+    }
+    detail.textContent = "棒を選ぶと、区間の日付と件数を表示します。";
+    graphic.hidden = false;
+    paint();
+  }).catch(() => { total.textContent = "更新日分布を読み込めませんでした。"; });
+  return paint;
+}
+
 async function searchScreen(root, params, home, overview) {
   const form = element("form", null, "panel kb-search");
   form.setAttribute("role", "search");
@@ -540,13 +680,13 @@ async function searchScreen(root, params, home, overview) {
   });
   const picker = productFilters(overview, params.getAll("product"), () => schedule(0));
   const groups = element("div", null, "filter-blocks");
-  const dates = element("fieldset", null, "filter-block");
+  const dates = element("fieldset", null, "filter-block updated-date-filter");
   dates.append(element("legend", "KB更新日"));
   const dateFields = element("div", null, "filter-field-row");
   const startDate = field(dateFields, "updated_date_from", "開始日", params);
   const endDate = field(dateFields, "updated_date_to", "終了日", params);
   startDate.type = endDate.type = "date";
-  dates.append(dateFields);
+  const updateDateRange = dateRangeFilter(dates, dateFields, startDate, endDate, overview);
   const attachments = element("fieldset", null, "filter-block");
   attachments.append(element("legend", "添付ファイル"));
   const attachFields = element("div", null, "filter-field-row");
@@ -569,7 +709,10 @@ async function searchScreen(root, params, home, overview) {
     const result = query.getAll("product").map(name => [name, () => picker.remove(name)]);
     if (query.has("updated_date_from") || query.has("updated_date_to")) {
       result.push(["KB更新日 " + (query.get("updated_date_from") || "") + " 〜 " +
-        (query.get("updated_date_to") || ""), () => { startDate.value = endDate.value = ""; }]);
+        (query.get("updated_date_to") || ""), () => {
+          startDate.value = endDate.value = "";
+          updateDateRange();
+        }]);
     }
     if (query.get("filename")) result.push(["ファイル名 " + query.get("filename"), () => { filename.value = ""; }]);
     if (query.get("attachment_state")) result.push([

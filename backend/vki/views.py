@@ -3,7 +3,7 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 
-from .search import KB_UPDATE_ORDER
+from .search import KB_UPDATE_DAY, KB_UPDATE_ORDER
 from .sources import chrome_pending_count, source_totals
 
 
@@ -41,6 +41,19 @@ def registration_activity(db, today=None):
     return {"timezone": "UTC", "days": [{"date": day, "count": counts.get(day, 0)} for day in days]}
 
 
+def update_date_distribution(db):
+    return rows(db, f"""
+        SELECT day AS date, count(*) AS count
+        FROM (
+            SELECT {KB_UPDATE_DAY} AS day
+            FROM articles a JOIN fetch_events f ON f.id=a.current_fetch_id
+            WHERE a.current_version_id IS NOT NULL
+        )
+        WHERE day IS NOT NULL
+        GROUP BY day ORDER BY day
+    """)
+
+
 def overview(db, queue_path=None):
     metrics = dict(db.execute("""
         SELECT (SELECT count(*) FROM articles) AS articles,
@@ -71,7 +84,8 @@ def overview(db, queue_path=None):
         WHERE f.error IS NOT NULL ORDER BY f.checked_at DESC, f.path
     """)
     return {"metrics": metrics, "recent": recent, "products": products, "import_issues": issues,
-            "sources": source_totals(db), "registration_activity": registration_activity(db)}
+            "sources": source_totals(db), "registration_activity": registration_activity(db),
+            "update_dates": update_date_distribution(db)}
 
 
 def article(db, number, version_id=None):

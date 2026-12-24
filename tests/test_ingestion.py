@@ -145,6 +145,11 @@ class ImportTest(unittest.TestCase):
         filtered = search(self.db, "keyword", updated_date_from="2025-12-31", updated_date_to="2026-01-02")
         self.assertEqual([row["article_number"] for row in filtered["items"]], ["120", "110"])
         self.assertEqual(search(self.db, updated_date_to="2025-12-30")["total_items"], 1)
+        self.assertEqual(overview(self.db)["update_dates"], [
+            {"date": "2025-12-30", "count": 1},
+            {"date": "2025-12-31", "count": 1},
+            {"date": "2026-01-02", "count": 1},
+        ])
         with self.assertRaises(ValueError):
             search(self.db, updated_date_from="2026-01-02", updated_date_to="2026-01-01")
 
