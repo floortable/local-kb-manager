@@ -2,7 +2,7 @@
 import json
 import re
 
-from .sources import source_totals
+from .sources import chrome_pending_count, source_totals
 
 
 def rows(db, sql, args=()):
@@ -27,7 +27,7 @@ def inventory(db, number="", after="", limit="100"):
     return {"items": result[:limit], "next_after": result[limit - 1]["article_number"] if len(result) > limit else None}
 
 
-def overview(db):
+def overview(db, queue_path=None):
     metrics = dict(db.execute("""
         SELECT (SELECT count(*) FROM articles) AS articles,
                (SELECT count(*) FROM article_versions) AS versions,
@@ -36,6 +36,7 @@ def overview(db):
                (SELECT count(*) FROM import_files WHERE error IS NOT NULL) AS files_with_errors,
                (SELECT max(checked_at) FROM import_files) AS last_file_check
     """).fetchone())
+    metrics["chrome_pending"] = chrome_pending_count(db, queue_path) if queue_path is not None else 0
     recent = rows(db, """
         SELECT a.article_number, v.title, v.public_id AS version_id, c.kind,
                f.fetched_at, f.ingested_at

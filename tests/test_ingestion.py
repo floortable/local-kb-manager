@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from vki.importer import archive_file, scan
 from vki.normalize import canonical, digest
+from vki.queue import prune_imported
 from vki.search import search
 from vki.sources import recent_sources, record_notice, save_nickname
 from vki.views import article, inventory, overview
@@ -46,6 +47,27 @@ class ImportTest(unittest.TestCase):
             self.assertEqual(notices[0]["installation_id"], installation)
             save_nickname(self.db, "192.0.2.5", "")
             self.assertIsNone(recent_sources(self.db)["items"][0]["nickname"])
+
+    def test_chrome_pending_metric_counts_distinct_pending_numbers(self):
+        self.db.executescript((ROOT / "backend/vki/004.sql").read_text())
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            queue = root / "pending-kb.txt"
+            self.assertEqual(overview(self.db, queue)["metrics"]["chrome_pending"], 0)
+            queue.write_text("101\n101\n102\n103\n")
+            for number, installation, status in (
+                ("101", "extension-one", "queued"), ("101", "extension-two", "pending"),
+                ("102", None, "queued"), ("103", "extension-one", "refresh_queued"),
+                ("104", "extension-one", "queued"),
+            ):
+                record_notice(self.db, number, "2026-01-01", "192.0.2.5", installation, "1.7.0", status)
+            self.assertEqual(overview(self.db, queue)["metrics"]["chrome_pending"], 2)
+            record = {"articleNumber": "101", "title": "Example", "url": "https://example.org/kb",
+                      "products": [], "status": "ok", "parsed": True, "body": "Example"}
+            (root / "101.json").write_text(json.dumps(record))
+            scan(self.db, root, None)
+            prune_imported(self.db, queue)
+            self.assertEqual(overview(self.db, queue)["metrics"]["chrome_pending"], 1)
 
     def test_search_pagination_counts_all_matches(self):
         self.db.executescript((ROOT / "backend/vki/002.sql").read_text())

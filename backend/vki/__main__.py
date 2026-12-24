@@ -153,7 +153,7 @@ class HealthHandler(BaseHTTPRequestHandler):
                     if article_path:
                         result = article(db, article_path[1], params.get("version"))
                     elif path == "/api/v1/overview":
-                        result = overview(db)
+                        result = overview(db, DB.with_name("pending-kb.txt"))
                     elif path == "/api/v1/inventory":
                         source_updated = params.pop("source_updated", None)
                         if source_updated is not None and not params.get("number"):

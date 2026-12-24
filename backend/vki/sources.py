@@ -3,6 +3,8 @@ import re
 from ipaddress import ip_address
 from uuid import UUID
 
+from .queue import locked_queue, read_queue
+
 
 def origin_metadata(request):
     if not isinstance(request, dict):
@@ -35,6 +37,26 @@ def source_totals(db):
         ) THEN 1 END) FROM articles a
     """).fetchone()
     return {"chrome_matched": matched, "other_or_unknown": total - matched}
+
+
+def chrome_pending_count(db, path):
+    try:
+        if not path.exists():
+            return 0
+        with locked_queue(path) as queue:
+            _, numbers = read_queue(queue)
+    except FileNotFoundError:
+        return 0
+    except OSError:
+        return None
+    pending = set(numbers)
+    if not pending:
+        return 0
+    return sum(number in pending for number, in db.execute("""
+        SELECT DISTINCT article_number FROM queue_notices
+        WHERE installation_id IS NOT NULL
+        AND status IN ('queued','pending','refresh_queued','refresh_pending')
+    """))
 
 
 def recent_sources(db, before=""):
