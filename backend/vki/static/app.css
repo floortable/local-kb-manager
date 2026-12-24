@@ -69,6 +69,10 @@ article h2 { margin-top: .25rem; }
 .search-filters summary { color: #075b80; padding: .2rem 0; }
 .search-filter-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: .7rem; margin-top: .55rem; }
 .search-filter-fields label { min-width: 0; }
+.product-combobox { position: relative; min-width: 0; }
+.product-options { position: absolute; z-index: 2; inset: 100% 0 auto; max-height: 15rem; overflow: auto; list-style: none; margin: .25rem 0 0; padding: .25rem; border: 1px solid #b4cad5; border-radius: .35rem; background: #fff; box-shadow: 0 .4rem 1.2rem #13233422; }
+.product-options li { margin: 0; padding: .35rem .45rem; border-radius: .25rem; cursor: pointer; overflow-wrap: anywhere; }
+.product-options li:hover, .product-options li[aria-selected="true"] { background: #e8f2f6; color: #064867; }
 .pagination a { border: 1px solid #c3d5df; border-radius: .35rem; padding: .25rem .65rem; background: #fff; }
 .search-result { padding: .85rem 1.1rem; }
 .search-result h2 { margin: .2rem 0 .45rem; font-size: 1.15rem; overflow-wrap: anywhere; }

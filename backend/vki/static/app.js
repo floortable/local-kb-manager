@@ -360,6 +360,98 @@ function field(form, name, text, params, options) {
   return control;
 }
 
+function productAutocomplete(input, overview) {
+  const label = input.parentElement;
+  const wrapper = element("div", null, "product-combobox");
+  const list = element("ul", null, "product-options");
+  list.id = "product-suggestions";
+  list.hidden = true;
+  list.setAttribute("role", "listbox");
+  list.setAttribute("aria-label", "製品名の候補");
+  label.replaceWith(wrapper);
+  wrapper.append(label, list);
+  input.placeholder = "製品名の一部を入力";
+  input.autocomplete = "off";
+  input.setAttribute("role", "combobox");
+  input.setAttribute("aria-autocomplete", "list");
+  input.setAttribute("aria-controls", list.id);
+  input.setAttribute("aria-expanded", "false");
+
+  const fold = value => value.normalize("NFKC").toLocaleLowerCase();
+  let catalog = [];
+  let matches = [];
+  let active = -1;
+
+  function close() {
+    list.hidden = true;
+    active = -1;
+    input.setAttribute("aria-expanded", "false");
+    input.removeAttribute("aria-activedescendant");
+  }
+
+  function select(name) {
+    input.value = name;
+    input.focus();
+    input.dispatchEvent(new Event("input", {bubbles: true}));
+    close();
+  }
+
+  function refresh() {
+    const query = fold(input.value.trim());
+    matches = catalog.filter(item => item.key.includes(query)).toSorted((a, b) =>
+      Number(b.key.startsWith(query)) - Number(a.key.startsWith(query)) || a.name.localeCompare(b.name, "ja"));
+    matches = matches.slice(0, 30);
+    close();
+    list.replaceChildren();
+    if (!matches.length || document.activeElement !== input) return;
+    matches.forEach((item, index) => {
+      const option = element("li", item.name);
+      option.id = list.id + "-" + index;
+      option.setAttribute("role", "option");
+      option.setAttribute("aria-selected", "false");
+      option.addEventListener("pointerdown", event => event.preventDefault());
+      option.addEventListener("click", () => select(item.name));
+      list.append(option);
+    });
+    list.hidden = false;
+    input.setAttribute("aria-expanded", "true");
+  }
+
+  input.addEventListener("focus", refresh);
+  input.addEventListener("blur", close);
+  input.addEventListener("input", event => {
+    if (!event.isComposing) refresh();
+  });
+  input.addEventListener("compositionstart", close);
+  input.addEventListener("compositionend", refresh);
+  input.addEventListener("keydown", event => {
+    if (event.isComposing) return;
+    if (event.key === "Escape" && !list.hidden) {
+      event.preventDefault();
+      close();
+    } else if (event.key === "Enter" && !list.hidden && active >= 0) {
+      event.preventDefault();
+      select(matches[active].name);
+    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      if (list.hidden) refresh();
+      if (list.hidden) return;
+      event.preventDefault();
+      if (active >= 0) list.children[active].setAttribute("aria-selected", "false");
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      active = active < 0 ? (step > 0 ? 0 : matches.length - 1) :
+        (active + step + matches.length) % matches.length;
+      const option = list.children[active];
+      option.setAttribute("aria-selected", "true");
+      input.setAttribute("aria-activedescendant", option.id);
+      option.scrollIntoView({block: "nearest"});
+    }
+  });
+  void overview.then(({products}) => {
+    catalog = products.map(({name}) => ({name, key: fold(name)}));
+    if (document.activeElement === input) refresh();
+  }).catch(() => {});
+}
+
 async function searchScreen(root, params, home, overview) {
   const form = element("form", null, "panel kb-search");
   form.setAttribute("role", "search");
@@ -375,20 +467,7 @@ async function searchScreen(root, params, home, overview) {
   const summary = element("summary", "詳細条件");
   const filters = element("div", null, "search-filter-fields");
   field(filters, "mode", "検索方式", params, {auto: "自動", kb_id: "KB番号", fulltext: "全文", substring: "部分一致"});
-  const product = field(filters, "product", "製品名", params);
-  product.placeholder = "入力して候補を選択";
-  product.autocomplete = "off";
-  product.setAttribute("list", "product-suggestions");
-  const suggestions = element("datalist");
-  suggestions.id = "product-suggestions";
-  filters.append(suggestions);
-  void overview.then(({products}) => {
-    for (const item of products) {
-      const option = element("option");
-      option.value = item.name;
-      suggestions.append(option);
-    }
-  }).catch(() => {});
+  productAutocomplete(field(filters, "product", "製品名", params), overview);
   field(filters, "filename", "添付ファイル名", params);
   field(filters, "attachment_state", "添付状態", params, {"": "すべて", ...states});
   field(filters, "limit", "1ページの表示件数", params, {25: "25件", 50: "50件", 100: "100件"});
