@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 
 from .importer import scan
 from .search import search
-from .views import article, overview
+from .views import article, inventory, overview
 
 DB = Path(os.environ.get("VKI_DB", "data/database/vki.sqlite3"))
 SCHEMA = 3
@@ -65,7 +65,7 @@ class HealthHandler(BaseHTTPRequestHandler):
             except sqlite3.Error:
                 ready = False
             code, body = (200, b'{"status":"ready"}') if ready else (503, b'{"status":"unavailable"}')
-        elif path in {"/api/v1/search", "/api/v1/overview"} or article_path:
+        elif path in {"/api/v1/search", "/api/v1/overview", "/api/v1/inventory"} or article_path:
             try:
                 params = {key: values[-1] for key, values in parse_qs(route.query, max_num_fields=16).items()}
                 with closing(connect(read_only=True)) as db:
@@ -74,12 +74,14 @@ class HealthHandler(BaseHTTPRequestHandler):
                         result = article(db, article_path[1], params.get("version"))
                     elif path == "/api/v1/overview":
                         result = overview(db)
+                    elif path == "/api/v1/inventory":
+                        result = inventory(db, **params)
                     else:
                         result = search(db, **params)
                 code, body = ((200, json.dumps(result).encode()) if result is not None
                               else (404, b'{"error":"not_found"}'))
             except (ValueError, TypeError):
-                code, body = 400, b'{"error":"invalid_search_parameters"}'
+                code, body = 400, b'{"error":"invalid_parameters"}'
             except sqlite3.Error:
                 code, body = 503, b'{"status":"unavailable"}'
         else:

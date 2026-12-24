@@ -7,6 +7,7 @@ import re
 import stat
 import struct
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 
 HOST = "org.local_kb_manager.queue"
@@ -34,15 +35,16 @@ def load_numbers(stream):
     return data, entries
 
 
-def check(number, imported, queue):
+def check(number, queue, imported=None):
     if not isinstance(number, str) or not NUMBER.fullmatch(number) or imported == queue:
         raise ValueError("Invalid request")
-    with open_text(imported, os.O_RDONLY) as source:
-        _, numbers = load_numbers(source)
-        if number in numbers:
-            return "imported"
+    with (open_text(imported, os.O_RDONLY) if imported is not None else nullcontext()) as source:
+        if source is not None:
+            _, numbers = load_numbers(source)
+            if number in numbers:
+                return "imported"
         with open_text(queue, os.O_RDWR | os.O_APPEND | os.O_CREAT) as output:
-            if os.path.samestat(os.fstat(source.fileno()), os.fstat(output.fileno())):
+            if source is not None and os.path.samestat(os.fstat(source.fileno()), os.fstat(output.fileno())):
                 raise ValueError("Expected distinct files")
             fcntl.flock(output, fcntl.LOCK_EX)
             output.seek(0)

@@ -9,7 +9,7 @@ from unittest.mock import patch
 from vki.importer import archive_file, scan
 from vki.normalize import canonical, digest
 from vki.search import search
-from vki.views import article, overview
+from vki.views import article, inventory, overview
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -233,6 +233,10 @@ class ImportTest(unittest.TestCase):
             self.assertFalse(search(self.db, "Kernel curr ", mode="fulltext", prefix="1")["items"])
             self.assertFalse(search(self.db, 'unrelated" OR Kern', prefix="1")["items"])
             self.assertEqual(self.count("article_versions"), 2)
+            self.assertEqual(inventory(self.db)["items"][0]["article_number"], "123")
+            self.assertTrue(inventory(self.db, number="123")["imported"])
+            self.assertFalse(inventory(self.db, number="999")["imported"])
+            self.assertEqual(inventory(self.db, after="123")["items"], [])
             dashboard = overview(self.db)
             self.assertEqual(dashboard["metrics"]["changes"], 1)
             self.assertEqual(dashboard["products"], [{"name": "Example Platform", "articles": 1}])

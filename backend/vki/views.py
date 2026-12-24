@@ -1,9 +1,28 @@
 """Read models for the dashboard and article screens."""
 import json
+import re
 
 
 def rows(db, sql, args=()):
     return [dict(row) for row in db.execute(sql, args)]
+
+
+def inventory(db, number="", after="", limit="100"):
+    if any(value and not re.fullmatch(r"[0-9]{1,32}", value) for value in (number, after)):
+        raise ValueError("Invalid article number")
+    limit = int(limit)
+    if not 1 <= limit <= 500 or (number and after):
+        raise ValueError("Invalid inventory query")
+    base = """
+        SELECT a.article_number, f.updated_raw, f.updated_at, f.fetched_at
+        FROM articles a JOIN fetch_events f ON f.id=a.current_fetch_id
+        WHERE a.current_version_id IS NOT NULL
+    """
+    if number:
+        result = rows(db, base + " AND a.article_number=?", (number,))
+        return {"article_number": number, "imported": bool(result), "item": result[0] if result else None}
+    result = rows(db, base + " AND a.article_number>? ORDER BY a.article_number LIMIT ?", (after, limit + 1))
+    return {"items": result[:limit], "next_after": result[limit - 1]["article_number"] if len(result) > limit else None}
 
 
 def overview(db):
