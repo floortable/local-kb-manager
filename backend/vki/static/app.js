@@ -12,6 +12,7 @@ const importErrors = {
   unreadable_file: "ファイルを読み取れません",
 };
 let navigation = 0;
+let lastHome = "#overview";
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -59,8 +60,8 @@ async function api(path, signal) {
 }
 
 async function overviewScreen(root, params) {
-  root.append(element("h1", "KB検索"));
-  const home = element("div");
+  lastHome = "#overview" + (params.size ? "?" + params : "");
+  const home = element("div", null, "home-content");
   const overview = api("overview");
   const search = searchScreen(root, params, home, overview);
   root.append(home);
@@ -68,12 +69,13 @@ async function overviewScreen(root, params) {
 }
 
 function homeContents(root, {metrics, recent, products, import_issues: issues, sources}) {
-  const grid = element("div", null, "grid");
+  const grid = element("div", null, "grid home-metrics");
   for (const [key, label] of Object.entries({
     articles: "登録KB", chrome_pending: "Chromeの取得候補", versions: "保存済みの版", changes: "内容変更",
     files_with_errors: "要対応の入力ファイル",
   })) {
-    const card = element("div", label, "metric");
+    const card = element("div", null, "metric");
+    card.append(element("span", label, "metric-label"));
     card.append(element("strong", metrics[key]?.toLocaleString("ja-JP") ?? "確認不可"));
     if (key === "chrome_pending") card.append(element("span", "取得・再取得待ち", "meta"));
     if (key === "files_with_errors" && issues.length) {
@@ -90,19 +92,38 @@ function homeContents(root, {metrics, recent, products, import_issues: issues, s
   }
   const activity = panel("最近の取り込み");
   activity.classList.add("dashboard-activity");
-  activity.append(listing(recent, item => {
-    const row = element("span");
-    row.append(articleLink(item.article_number, "KB " + item.article_number + " · " + item.title, item.version_id),
-      element("span", " · " + kinds[item.kind] + " · 取込 " + item.ingested_at, "meta"));
+  const activityItem = item => {
+    const row = element("div", null, "activity-row");
+    const meta = element("div", null, "activity-meta");
+    const time = element("time", formatTime(item.ingested_at));
+    time.dateTime = item.ingested_at;
+    time.title = item.ingested_at;
+    meta.append(element("span", "KB " + item.article_number, "kb-id"),
+      element("span", kinds[item.kind], "activity-kind"), time);
+    row.append(articleLink(item.article_number, item.title, item.version_id), meta);
     return row;
-  }, "取り込み履歴はまだありません。"));
-  root.append(grid, element("p", "最終ファイル確認 " + (metrics.last_file_check || "未確認"), "meta"));
+  };
+  activity.append(listing(recent.slice(0, 6), activityItem, "取り込み履歴はまだありません。"));
+  if (recent.length > 6) {
+    const more = element("details", null, "activity-more");
+    more.append(element("summary", "以前の取り込みを表示"), listing(recent.slice(6), activityItem, ""));
+    activity.append(more);
+  }
+  const lastCheck = element("p", "最終ファイル確認  " + formatTime(metrics.last_file_check), "meta scan-time");
+  if (metrics.last_file_check) lastCheck.title = metrics.last_file_check;
+  root.append(grid, lastCheck);
   if (issues.length) root.append(issuePanel(issues));
-  root.append(extensionPanel());
-  root.append(sourcePanel(sources));
-  const columns = element("div", null, "dashboard-columns");
-  columns.append(productPanel(products), activity);
-  root.append(columns);
+  const primary = element("div", null, "dashboard-columns");
+  primary.append(activity, productPanel(products));
+  const secondary = element("div", null, "dashboard-columns support-columns");
+  secondary.append(sourcePanel(sources), extensionPanel());
+  root.append(primary, secondary);
+}
+
+function formatTime(value) {
+  const date = value && new Date(value);
+  return date && !Number.isNaN(date.getTime()) ?
+    new Intl.DateTimeFormat("ja-JP", {dateStyle: "short", timeStyle: "short"}).format(date) : "未確認";
 }
 
 function extensionPanel() {
@@ -158,7 +179,7 @@ function extensionPanel() {
 
 function sourcePanel(sources) {
   const section = panel("KBの登録経路");
-  const cards = element("div", null, "grid");
+  const cards = element("div", null, "grid source-metrics");
   for (const [key, label] of Object.entries({
     chrome_matched: "Chromeの取得依頼と照合",
     other_or_unknown: "その他・経路不明",
@@ -457,15 +478,25 @@ async function searchScreen(root, params, home, overview) {
   form.setAttribute("role", "search");
   const primary = element("div", null, "search-primary");
   field(primary, "q", "キーワード / KB番号", params);
+  primary.querySelector("label").classList.add("search-input");
+  primary.querySelector("label").firstChild.replaceWith(element("span", "キーワード / KB番号", "sr-only"));
   const input = primary.querySelector("input");
   input.type = "search";
   input.placeholder = "例：KB 123、エラーメッセージ、ファイルパス";
   const button = element("button", "検索");
   button.type = "submit";
   primary.append(button);
-  const details = element("details", null, "search-filters");
-  const summary = element("summary", "詳細条件");
+  const summary = element("button", "詳細条件", "filter-toggle");
+  summary.type = "button";
+  summary.setAttribute("aria-expanded", "false");
+  summary.setAttribute("aria-controls", "search-filters");
   const filters = element("div", null, "search-filter-fields");
+  filters.id = "search-filters";
+  filters.hidden = true;
+  summary.addEventListener("click", () => {
+    filters.hidden = !filters.hidden;
+    summary.setAttribute("aria-expanded", String(!filters.hidden));
+  });
   field(filters, "mode", "検索方式", params, {auto: "自動", kb_id: "KB番号", fulltext: "全文", substring: "部分一致"});
   productAutocomplete(field(filters, "product", "製品名", params), overview);
   field(filters, "filename", "添付ファイル名", params);
@@ -479,9 +510,9 @@ async function searchScreen(root, params, home, overview) {
     summary.textContent = count ? "詳細条件（" + count + "件設定）" : "詳細条件";
   };
   updateSummary(params);
-  details.append(summary, filters);
-  form.append(primary, details);
-  const status = element("p", "", "meta");
+  primary.append(summary);
+  form.append(primary, filters);
+  const status = element("p", "", "meta result-status");
   status.setAttribute("role", "status");
   const results = element("section");
   results.setAttribute("aria-label", "検索結果");
@@ -536,7 +567,8 @@ async function searchScreen(root, params, home, overview) {
     pending?.abort();
     const query = formQuery();
     updateSummary(query);
-    history.replaceState(null, "", "#overview" + (query.size ? "?" + query : ""));
+    lastHome = "#overview" + (query.size ? "?" + query : "");
+    history.replaceState(null, "", lastHome);
     timer = setTimeout(() => update(query), delay);
   }
   form.addEventListener("compositionstart", () => {
@@ -563,7 +595,7 @@ function renderResults(root, params, {items, page, has_more: hasMore, total_page
   if (!items.length) root.append(element("p", "該当するKBはありません。"));
   for (const item of items) {
     const card = element("article", null, "panel search-result");
-    card.append(element("div", "KB " + item.article_number, "meta"));
+    card.append(element("div", "KB " + item.article_number, "kb-id"));
     const title = element("h2");
     const titleLink = articleLink(item.article_number, item.title);
     if (item.title_match?.length) {
@@ -623,14 +655,18 @@ async function articleScreen(root, params) {
   const data = await api("articles/" + encodeURIComponent(number) +
     (versionId ? "?" + new URLSearchParams({version: versionId}) : ""));
   const {version, fetch: dates} = data;
-  root.append(element("p", "KB " + number + " · " +
-    (version.public_id === data.current_version_id ? "現行版" : "過去版"), "meta"),
-  element("h1", version.title));
+  const back = link("← " + (lastHome.includes("?") ? "検索結果に戻る" : "トップページに戻る"), lastHome);
+  back.classList.add("back-link");
+  const heading = element("div", null, "panel article-heading");
+  heading.append(element("span", "KB " + number, "kb-id"),
+    element("span", version.public_id === data.current_version_id ? "現行版" : "過去版", "activity-kind"),
+    element("h1", version.title));
   const source = sourceLink(version.url);
-  if (source) root.append(source);
-  root.append(element("p", (data.products.join(" / ") || "製品記載なし") +
+  if (source) heading.append(source);
+  heading.append(element("p", (data.products.join(" / ") || "製品記載なし") +
     " · KB更新 " + (dates.updated_raw || "不明") +
     " · 取得 " + (dates.fetched_at || "不明"), "meta"));
+  root.append(back, heading);
   const body = panel("本文");
   for (const section of data.sections) {
     if (section.heading) body.append(element("h3", section.heading));
