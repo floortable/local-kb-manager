@@ -1,14 +1,16 @@
 """The portable response contract and its dependency-free subset validator."""
 import re
 
-SCHEMA_VERSION = "1.0"
-PROMPT_REVISION = "1"
+SCHEMA_VERSION = "1.1"
+PROMPT_VERSIONS = {"1.0": "1", "1.1": "2"}
+PROMPT_REVISION = PROMPT_VERSIONS[SCHEMA_VERSION]
 AXES = ("article_types", "products", "components", "features", "technical_categories")
 LABELS = {
     "summary": "概要", "article_types": "記事種別", "products": "関連製品", "components": "コンポーネント",
     "features": "機能", "technical_categories": "技術カテゴリ", "symptoms": "症状",
     "conditions": "発生条件", "scope": "対象・修正済みの版", "cause": "原因", "impact": "影響度",
-    "reproducibility": "再現性", "resolutions": "解決策", "workarounds": "回避策", "procedures": "操作手順",
+    "reproducibility": "再現性", "importance": "記事の重要度", "resolutions": "解決策",
+    "workarounds": "回避策", "procedures": "操作手順",
     "cautions": "注意事項", "keywords": "キーワード", "security_references": "セキュリティ参照",
 }
 
@@ -33,14 +35,16 @@ def structure(**fields):
     return {"type": "object", "properties": fields, "required": list(fields), "additionalProperties": False}
 
 
-def response_schema(version_id, sections, categories, *, review=False):
+def response_schema(version_id, sections, categories, *, review=False, schema_version=SCHEMA_VERSION):
+    if not isinstance(schema_version, str) or schema_version not in PROMPT_VERSIONS:
+        raise AnalysisError("未対応の schema_version です")
     evidence = sequence(structure(section_id=choices(*sections), quote=text(800)), 12)
     # Every nullable value is checked by the server's state/evidence rules as well.
-    def claim(value):
+    def claim(value, states=("known", "unknown", "not_applicable", "explicit_none")):
         value = dict(value)
         value["type"] = [value["type"], "null"]
         return structure(
-            status=choices("known", "unknown", "not_applicable", "explicit_none"),
+            status=choices(*states),
             origin=choices("explicit", "inferred", "human", None) if review else choices("explicit", "inferred", None),
             value=value, evidence=evidence,
         )
@@ -80,8 +84,18 @@ def response_schema(version_id, sections, categories, *, review=False):
             relation=choices("primary", "related", "mentioned"),
         ), 50)),
     }
+    if schema_version != "1.0":
+        fields["importance"] = claim(structure(
+            level=choices("critical", "high", "medium", "low"),
+            reason_codes=sequence(choices(
+                "technical_impact", "frequent_or_reliable_reproduction", "security_risk",
+                "support_policy", "lifecycle_change", "licensing_or_entitlement",
+                "migration_or_operations", "time_sensitive_action", "reference_value", "other",
+            ), limit=10, minimum=1),
+            rationale=text(1000),
+        ), states=("known", "unknown"))
     schema = structure(
-        schema_version=choices(SCHEMA_VERSION), prompt_revision=choices(PROMPT_REVISION),
+        schema_version=choices(schema_version), prompt_revision=choices(PROMPT_VERSIONS[schema_version]),
         article_version_id=choices(version_id),
         fields=structure(**fields),
         category_suggestions=sequence(structure(
@@ -140,6 +154,8 @@ def check_claim(name, claim, sections):
     if origin != "human" and not evidence:
         raise AnalysisError(f"{name}: 原文の根拠が必要です")
     check_evidence(evidence, sections, name)
+    if name == "importance" and state == "known" and len(value["reason_codes"]) != len(set(value["reason_codes"])):
+        raise AnalysisError("importance: 評価理由を重複させないでください")
     if name == "security_references" and state == "known":
         patterns = {"CVE": r"CVE-[0-9]{4}-[0-9]{4,}", "VMSA": r"VMSA-[0-9]{4}-[0-9]{4,}(?:\.[0-9]+)?"}
         identifiers = set()

@@ -196,6 +196,7 @@ article h2 { margin-top: .25rem; }
 .analysis-values dd, .analysis-values ul, .analysis-values ol { margin: 0; }
 .analysis-claim blockquote, .analysis-candidate blockquote { margin: .4rem 0; padding: .35rem .65rem; border-inline-start: 3px solid #9cafce; background: #f4f7fc; white-space: pre-wrap; }
 .analysis-review, .analysis-candidate { margin-top: .65rem; padding-top: .45rem; border-top: 1px solid var(--border); }
+.analysis-correction .product-choice { display: flex; align-items: baseline; gap: .45rem; margin: .2rem 0; }
 @media (max-width: 54rem) {
   .home-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }

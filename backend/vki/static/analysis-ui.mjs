@@ -1,14 +1,22 @@
 const claimStates = {known: "内容あり", unknown: "不明", not_applicable: "該当なし", explicit_none: "なしと明記"};
 const reviewStates = {confirmed: "確認済み", incorrect: "誤りあり", corrected: "修正済み"};
 const axes = new Set(["article_types", "products", "components", "features", "technical_categories"]);
+const importanceLevels = {critical: "最重要", high: "高", medium: "中", low: "低"};
+const importanceReasons = {
+  technical_impact: "技術的な影響", frequent_or_reliable_reproduction: "発生頻度・再現性",
+  security_risk: "セキュリティリスク", support_policy: "サポートポリシー", lifecycle_change: "ライフサイクルの変更",
+  licensing_or_entitlement: "契約・対象条件", migration_or_operations: "移行・運用への影響",
+  time_sensitive_action: "期限付きの対応", reference_value: "参考情報としての価値", other: "その他",
+};
 const captions = {
   severity: "重大度", technical_effects: "技術的な影響", affected_scope: "影響範囲", business_impact: "業務影響",
   rationale: "判断理由", frequency: "頻度", description: "説明", certainty: "確度", relationship: "条件の関係",
   items: "条件", affected: "対象版", fixed: "修正済み版", excluded: "対象外の版", error_text: "エラー文字列",
   purpose: "目的", title: "タイトル", prerequisites: "前提", steps: "手順", verification: "実行後の確認",
-  rollback: "戻し方", identifier: "番号", relation: "関係", type: "種別",
+  rollback: "戻し方", identifier: "番号", relation: "関係", type: "種別", level: "重要度", reason_codes: "評価の理由",
 };
 const choices = {
+  level: importanceLevels, reason_codes: importanceReasons,
   severity: {critical: "重大", high: "高", medium: "中", low: "低", unknown: "不明"},
   frequency: {consistent: "条件下で毎回", intermittent: "断続的", rare: "まれ", not_reproduced: "再現できないと記載"},
   certainty: {confirmed: "確定", suspected: "原因候補"},
@@ -191,6 +199,34 @@ function resultForm(base, version, reload) {
   return box;
 }
 
+function importanceEditor(value) {
+  const wrapper = node("div", null, "analysis-correction");
+  const level = control("記事の重要度", select({"": "選択してください", ...importanceLevels}));
+  level.input.value = value?.level || "";
+  const reasons = node("fieldset", null, "filter-block");
+  reasons.append(node("legend", "評価の理由"));
+  const checkboxes = [];
+  for (const [key, label] of Object.entries(importanceReasons)) {
+    const row = node("label", null, "product-choice");
+    const checkbox = node("input");
+    checkbox.type = "checkbox";
+    checkbox.value = key;
+    checkbox.checked = value?.reason_codes?.includes(key) || false;
+    row.append(checkbox, node("span", label));
+    checkboxes.push(checkbox);
+    reasons.append(row);
+  }
+  const rationale = control("判断理由", node("textarea"));
+  rationale.input.value = value?.rationale || "";
+  rationale.input.rows = 3;
+  wrapper.append(level.wrapper, reasons, rationale.wrapper);
+  return {wrapper, read: () => ({
+    level: level.input.value,
+    reason_codes: checkboxes.filter(item => item.checked).map(item => item.value),
+    rationale: rationale.input.value,
+  })};
+}
+
 function fieldCard(base, analysis, name, label, reviewToken, reload) {
   const info = analysis.fields[name];
   const labels = new Map(analysis.categories.map(category => [category.id, category.label]));
@@ -210,12 +246,14 @@ function fieldCard(base, analysis, name, label, reviewToken, reload) {
   const note = control("理由・メモ", node("textarea"));
   note.input.rows = 2;
   const correction = node("div", null, "analysis-correction");
-  const state = control("内容の状態", select(claimStates));
+  const importance = name === "importance";
+  const state = control("内容の状態", select(importance ? {known: "評価あり", unknown: "不明"} : claimStates));
   state.input.value = info.value.status;
   const axis = axes.has(name);
   const simple = name === "summary";
-  const edit = control(axis ? "登録済みカテゴリ（複数選択可）" : simple ? "修正内容" : "修正内容（JSON）",
-    node(axis ? "select" : "textarea"));
+  const edit = importance ? importanceEditor(info.value.value) :
+    control(axis ? "登録済みカテゴリ（複数選択可）" : simple ? "修正内容" : "修正内容（JSON）",
+      node(axis ? "select" : "textarea"));
   if (axis) {
     edit.input.multiple = true;
     for (const item of analysis.categories.filter(item => item.axis === name)) {
@@ -224,7 +262,7 @@ function fieldCard(base, analysis, name, label, reviewToken, reload) {
       option.selected = info.value.value?.includes(item.id);
       edit.input.append(option);
     }
-  } else {
+  } else if (!importance) {
     edit.input.rows = 4;
     edit.input.value = simple ? (info.value.value || "") : JSON.stringify(info.value.value, null, 2);
   }
@@ -242,8 +280,9 @@ function fieldCard(base, analysis, name, label, reviewToken, reload) {
     let replacement = null;
     if (status === "corrected") {
       const key = state.input.value;
-      const value = key !== "known" ? null : axis ? [...edit.input.selectedOptions].map(option => option.value) :
-        simple ? edit.input.value : JSON.parse(edit.input.value);
+      const value = key !== "known" ? null : importance ? edit.read() :
+        axis ? [...edit.input.selectedOptions].map(option => option.value) :
+          simple ? edit.input.value : JSON.parse(edit.input.value);
       replacement = {status: key, origin: ["unknown", "not_applicable"].includes(key) ? null : "human", value, evidence: []};
     }
     await request(base + "/review", {token: reviewToken.value.trim(), method: "POST",
@@ -327,8 +366,13 @@ export async function mountAnalysis(panel, number, version) {
     const state = node("p", "Schema " + analysis.schema_version + " · 形式・引用照合済み · " +
       (fields.length - count) + "項目未確認" + (errors ? " · " + errors + "項目に誤りあり" : ""), "meta");
     const grid = node("div", null, "analysis-grid");
-    for (const [name, label] of Object.entries(labels)) grid.append(fieldCard(base, analysis, name, label, review.input, load));
+    for (const [name, label] of Object.entries(labels)) {
+      if (analysis.fields[name]) grid.append(fieldCard(base, analysis, name, label, review.input, load));
+    }
     result.replaceChildren(state, grid);
+    if (!analysis.fields.importance) {
+      result.insertBefore(node("p", "この分析には記事の重要度がありません。新しい分析キットで再分析できます。", "meta"), grid);
+    }
     if (analysis.category_candidates.length) result.append(candidatePanel(analysis, labels, review.input, load));
   }
   panel.append(resultForm(base, version, load), chooser, result);

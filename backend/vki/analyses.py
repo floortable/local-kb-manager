@@ -4,7 +4,7 @@ import re
 import unicodedata
 
 from .analysis_schema import (
-    AXES, LABELS, PROMPT_REVISION, SCHEMA_VERSION, AnalysisError,
+    AXES, LABELS, PROMPT_REVISION, AnalysisError,
     check_claim, check_evidence, response_schema, validate_shape,
 )
 from .importer import now
@@ -17,6 +17,11 @@ PROMPT = """KBを分析し、回答Schemaに従ってJSONオブジェクトだ�
 known の値は、原文の明記なら explicit、根拠に基づく解釈なら inferred とし、該当セクションの短い原文を正確に引用します。
 影響度は発生時の影響で評価し、頻度だけで決めません。critical はデータ消失・破壊や主要システムの広範な停止、high は重要サービス・業務の停止、medium は一部機能の停止・劣化、low は軽微な影響です。判断材料が足りなければ unknown にします。
 条件と再現頻度を分け、頻度を根拠なく推測しません。原因候補は suspected とします。解決策・回避策・操作手順を分け、操作やコマンドを追加で作らないでください。
+importance は、この記事を見落とした場合に判断や対応がどれだけ変わるかを、障害発生時の影響度・再現性とは別に評価します。
+影響が大きく、発生条件下の再現性が高い障害は原則 high 以上です。まれでも重大な影響や必要な対策があれば重要度を下げません。
+障害がなくても、サポート終了・限定サポート、契約の適用条件、移行期限など、計画や判断を変える告知は high の候補です。
+critical は重大な損失を避けるための即時確認や対応が原文から必要と判断できる場合、high は運用・移行・サポート判断に実質的な影響がある場合、medium は特定の作業に有用な場合、low は参考情報にとどまる場合です。裏付けがなければ unknown にしてください。
+reason_codes には根拠のある理由だけを記録し、rationale に重要な理由を日本語で説明します。importance は分析上の判断なので、通常は origin を inferred にします。
 分類は軸ごとに複数選択できます。category_catalog のIDだけを fields に使い、適切なIDがなければ category_suggestions に名前・理由・根拠を提案してください。
 CVE/VMSAは原文にある値だけを大文字で列挙し、それぞれ番号を含む引用を付けてください。主対象、関連、単なる言及を区別し、記載のない関係を推測しません。"""
 
@@ -100,7 +105,8 @@ def submit_analysis(db, number, result, model=None):
         db.execute("BEGIN IMMEDIATE")
         version, source = load_input(db, number, result["article_version_id"])
         sections = {item["section_id"]: item["text"] for item in source["sections"]}
-        schema = response_schema(source["article_version_id"], sections, category_catalog(db))
+        schema = response_schema(source["article_version_id"], sections, category_catalog(db),
+                                 schema_version=result.get("schema_version"))
         validate_shape(result, schema)
         for name, claim in result["fields"].items():
             check_claim(name, claim, sections)
@@ -109,7 +115,7 @@ def submit_analysis(db, number, result, model=None):
                 raise AnalysisError("分類候補には根拠の引用が必要です")
             check_evidence(suggestion["evidence"], sections, "category_suggestions")
         encoded = canonical(result)
-        fingerprint = digest(canonical([PROMPT_REVISION, model, encoded]).encode())
+        fingerprint = digest(canonical([result["prompt_revision"], model, encoded]).encode())
         original = db.execute("SELECT id FROM kb_analyses WHERE version_id=? AND fingerprint=?",
                               (version, fingerprint)).fetchone()
         if original:
@@ -117,7 +123,7 @@ def submit_analysis(db, number, result, model=None):
         key = db.execute("""
             INSERT INTO kb_analyses(version_id,schema_version,prompt_revision,model,analyzed_at,fingerprint,result_json)
             VALUES(?,?,?,?,?,?,?)
-        """, (version, SCHEMA_VERSION, PROMPT_REVISION, model, now(), fingerprint, encoded)).lastrowid
+        """, (version, result["schema_version"], result["prompt_revision"], model, now(), fingerprint, encoded)).lastrowid
         for suggestion in result["category_suggestions"]:
             record_candidate(db, key, suggestion)
         return {"analysis_id": key, "validation_status": "validated", "duplicate": False}
@@ -180,11 +186,13 @@ def review_field(db, number, request):
     with db:
         db.execute("BEGIN IMMEDIATE")
         selected = db.execute("""
-            SELECT v.public_id FROM kb_analyses k JOIN article_versions v ON v.id=k.version_id
+            SELECT v.public_id,k.schema_version FROM kb_analyses k JOIN article_versions v ON v.id=k.version_id
             JOIN articles a ON a.id=v.article_id WHERE k.id=? AND a.article_number=?
         """, (request.get("analysis_id"), number)).fetchone()
         if not selected:
             raise MissingAnalysisTarget()
+        if field == "importance" and selected["schema_version"] == "1.0":
+            raise AnalysisError("この分析には記事の重要度がありません。新しい分析キットで再分析してください")
         last = db.execute("SELECT max(id) FROM kb_analysis_reviews WHERE analysis_id=? AND field=?",
                           (request["analysis_id"], field)).fetchone()[0]
         if last != request.get("base_review_id"):
@@ -193,7 +201,8 @@ def review_field(db, number, request):
         if state == "corrected":
             _, source = load_input(db, number, selected[0])
             sections = {item["section_id"]: item["text"] for item in source["sections"]}
-            schema = response_schema(selected[0], sections, category_catalog(db), review=True)
+            schema = response_schema(selected[0], sections, category_catalog(db), review=True,
+                                     schema_version=selected["schema_version"])
             validate_shape(replacement, schema["properties"]["fields"]["properties"][field], field)
             check_claim(field, replacement, sections)
         elif replacement is not None:

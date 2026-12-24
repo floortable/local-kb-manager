@@ -28,7 +28,8 @@ class AnalysisTest(unittest.TestCase):
             "articleNumber": "101", "title": "Example issue", "url": "https://example.org/kb/101",
             "status": "ok", "parsed": True, "products": ["Example Stack"],
             "fetchedAt": "2026-01-01T00:00:00Z",
-            "body": "Issue\nThe service stops. See CVE-2026-1234 and CVE-2026-1235.\n\nResolution\nRestart the service.",
+            "body": "Issue\nThe service stops. See CVE-2026-1234 and CVE-2026-1235. "
+                    "Limited support replaces standard support at end of life.\n\nResolution\nRestart the service.",
         }
         self.import_article()
         self.package = analysis_package(self.db, "101")
@@ -36,7 +37,7 @@ class AnalysisTest(unittest.TestCase):
         self.version = source["article_version_id"]
         self.evidence = [{"section_id": source["sections"][0]["section_id"], "quote": "The service stops."}]
         self.result = {
-            "schema_version": "1.0", "prompt_revision": "1", "article_version_id": self.version,
+            "schema_version": "1.1", "prompt_revision": "2", "article_version_id": self.version,
             "fields": {field: {"status": "unknown", "origin": None, "value": None, "evidence": []}
                        for field in self.package["response_schema"]["properties"]["fields"]["required"]},
             "category_suggestions": [],
@@ -125,3 +126,39 @@ class AnalysisTest(unittest.TestCase):
                                               "value": ["feature.example"], "evidence": self.evidence}
         submit_analysis(self.db, "101", self.result)
         self.assertEqual(analysis_result(self.db, "101")["analysis"]["category_candidates"][0]["status"], "accepted")
+
+    def test_article_importance_can_be_high_without_incident_ratings(self):
+        fields = self.result["fields"]
+        fields["importance"] = {
+            "status": "known", "origin": "inferred",
+            "value": {"level": "high", "reason_codes": ["support_policy", "lifecycle_change"],
+                      "rationale": "標準サポートの終了に備えた運用判断が必要になる。"},
+            "evidence": [{"section_id": self.evidence[0]["section_id"],
+                          "quote": "Limited support replaces standard support at end of life."}],
+        }
+        key = submit_analysis(self.db, "101", self.result)["analysis_id"]
+        result = analysis_result(self.db, "101")["analysis"]["fields"]
+        self.assertEqual(result["impact"]["value"]["status"], "unknown")
+        self.assertEqual(result["reproducibility"]["value"]["status"], "unknown")
+        self.assertEqual(result["importance"]["value"]["value"]["level"], "high")
+        review_field(self.db, "101", {
+            "analysis_id": key, "field": "importance", "status": "corrected", "note": "条件の適用範囲を確認",
+            "base_review_id": None, "replacement": {
+                "status": "known", "origin": "human", "evidence": [],
+                "value": {"level": "medium", "reason_codes": ["support_policy"], "rationale": "限定された対象向け"},
+            },
+        })
+        reviewed = analysis_result(self.db, "101")["analysis"]["fields"]["importance"]
+        self.assertEqual(reviewed["value"]["value"]["level"], "medium")
+        self.assertEqual(reviewed["original"]["value"]["level"], "high")
+
+    def test_schema_one_remains_importable_without_article_importance(self):
+        legacy = {**self.result, "schema_version": "1.0", "prompt_revision": "1",
+                  "fields": {key: value for key, value in self.result["fields"].items() if key != "importance"}}
+        old = submit_analysis(self.db, "101", legacy)
+        data = analysis_result(self.db, "101")["analysis"]
+        self.assertEqual(data["schema_version"], "1.0")
+        self.assertNotIn("importance", data["fields"])
+        with self.assertRaisesRegex(AnalysisError, "重要度"):
+            review_field(self.db, "101", {"analysis_id": old["analysis_id"], "field": "importance",
+                         "status": "confirmed", "note": "", "base_review_id": None})
