@@ -8,7 +8,7 @@ def quote_fts(value):
 
 
 def search(db, q="", mode="auto", product="", fetched_from="", fetched_to="",
-           updated_from="", updated_to="", attachment_state="", filename="", page="1", limit="25",
+           updated_from="", updated_to="", attachment_state="", filename="", page="1", limit="50",
            prefix="0"):
     if mode not in {"auto", "kb_id", "fulltext", "substring"}:
         raise ValueError("Unknown mode")
@@ -76,12 +76,19 @@ def search(db, q="", mode="auto", product="", fetched_from="", fetched_to="",
                 raise ValueError("Expected a timestamp with offset")
             where.append(f"{column}{operator}?")
             args.append(normalized)
+    matching = f"""
+        FROM articles a JOIN article_versions v ON v.id=a.current_version_id
+        JOIN fetch_events f ON f.id=a.current_fetch_id {joins}
+        WHERE {' AND '.join(where)}
+    """
+    total_items = db.execute("SELECT count(*) " + matching, args).fetchone()[0]
+    total_pages = (total_items + limit - 1) // limit
+    page = min(page, max(1, total_pages))
     rows = db.execute(
-        f"""SELECT a.article_number, v.public_id AS version_id,v.title,v.url,
-                   f.fetched_at,f.updated_at,f.updated_raw,v.attachment_state
-            FROM articles a JOIN article_versions v ON v.id=a.current_version_id
-            JOIN fetch_events f ON f.id=a.current_fetch_id {joins}
-            WHERE {' AND '.join(where)} ORDER BY {order} LIMIT ? OFFSET ?""",
-        (*args, *order_args, limit + 1, (page - 1) * limit),
-    ).fetchall()
-    return {"page": page, "has_more": len(rows) > limit, "items": [dict(row) for row in rows[:limit]]}
+        "SELECT a.article_number, v.public_id AS version_id, v.title, v.url, "
+        "f.fetched_at, f.updated_at, f.updated_raw, v.attachment_state "
+        + matching + f" ORDER BY {order} LIMIT ? OFFSET ?",
+        (*args, *order_args, limit, (page - 1) * limit),
+    )
+    return {"page": page, "limit": limit, "total_items": total_items, "total_pages": total_pages,
+            "has_more": page < total_pages, "items": [dict(row) for row in rows]}

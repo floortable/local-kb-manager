@@ -84,7 +84,7 @@ PYTHONPATH=backend python3 -m unittest discover -s tests -v
 
 ## 検索API
 
-KB検索画面では、入力を約150ミリ秒止めると検索結果が更新されます。入力途中のキーワードやKB番号でも候補を表示し、検索ボタンやEnterでもすぐに検索できます。
+トップページとKB検索画面では、入力を約150ミリ秒止めると検索結果が更新されます。検索方式、製品、添付条件、1ページの表示件数は「詳細条件」を開いて設定できます。検索結果には総件数と総ページ数を表示し、既定は1ページ50件です。
 
 ```sh
 curl -G http://127.0.0.1:8080/api/v1/search --data-urlencode 'q=KB 123'
@@ -94,6 +94,8 @@ curl -G http://127.0.0.1:8080/api/v1/search --data-urlencode 'q=/var/log' --data
 `mode` は `auto`、`kb_id`、`fulltext`、`substring`。絞り込みは `product`、`filename`、`attachment_state` と、`fetched_from` / `fetched_to`、`updated_from` / `updated_to` を受け付けます。日時にはUTCオフセットを指定します。開始は含み、終了は含みません。ページは `page` と `limit` で指定します。
 
 `prefix=1` を指定すると、全文検索では最後の入力中の語を前方一致にし、KB番号検索では完全一致を先頭に番号の前方一致も返します。
+
+応答には、条件に一致した総件数 `total_items`、総ページ数 `total_pages`、現在の `page` と `limit` が含まれます。
 
 マイグレーション002は保存済みの現行版から全文・部分一致索引を作成します。コンテナのSQLiteにはFTS5の `unicode61` と `trigram` が必要です。
 

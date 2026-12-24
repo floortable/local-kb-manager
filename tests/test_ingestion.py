@@ -47,6 +47,24 @@ class ImportTest(unittest.TestCase):
             save_nickname(self.db, "192.0.2.5", "")
             self.assertIsNone(recent_sources(self.db)["items"][0]["nickname"])
 
+    def test_search_pagination_counts_all_matches(self):
+        self.db.executescript((ROOT / "backend/vki/002.sql").read_text())
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for index in range(54):
+                record = {"articleNumber": str(1000 + index), "title": "Example",
+                          "url": "https://example.org/kb", "body": "Common keyword",
+                          "products": ["Selected" if index < 51 else "Other"],
+                          "status": "ok", "parsed": True}
+                (root / f"{index}.json").write_text(json.dumps(record))
+            scan(self.db, root, None)
+        first = search(self.db, "keyword", product="Selected")
+        last = search(self.db, "keyword", product="Selected", page="2")
+        self.assertEqual((first["limit"], first["total_items"], first["total_pages"]), (50, 51, 2))
+        self.assertEqual((len(first["items"]), len(last["items"])), (50, 1))
+        self.assertEqual((last["total_items"], last["total_pages"], last["has_more"]), (51, 2, False))
+        self.assertEqual(search(self.db, "missing")["total_pages"], 0)
+
     def test_duplicate_local_import(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

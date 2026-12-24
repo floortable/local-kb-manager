@@ -58,8 +58,15 @@ async function api(path, signal) {
   return response.json();
 }
 
-async function overviewScreen(root) {
+async function overviewScreen(root, params) {
   root.append(element("h1", "ダッシュボード"));
+  const dashboard = element("div");
+  const search = searchScreen(root, params, dashboard);
+  root.append(dashboard);
+  await Promise.all([search, dashboardContents(dashboard)]);
+}
+
+async function dashboardContents(root) {
   const {metrics, recent, products, import_issues: issues, sources} = await api("overview");
   const grid = element("div", null, "grid");
   for (const [key, label] of Object.entries({
@@ -299,17 +306,37 @@ function field(form, name, text, params, options) {
   form.append(label);
 }
 
-async function searchScreen(root, params) {
-  root.append(element("h1", "KB検索"));
-  const form = element("form", null, "panel");
-  field(form, "q", "キーワード / KB番号", params);
-  field(form, "mode", "検索方式", params, {auto: "自動", kb_id: "KB番号", fulltext: "全文", substring: "部分一致"});
-  field(form, "product", "製品名", params);
-  field(form, "filename", "添付ファイル名", params);
-  field(form, "attachment_state", "添付状態", params, {"": "すべて", ...states});
+async function searchScreen(root, params, dashboard = null) {
+  if (!dashboard) root.append(element("h1", "KB検索"));
+  const route = dashboard ? "overview" : "search";
+  const form = element("form", null, "panel kb-search");
+  form.setAttribute("role", "search");
+  const primary = element("div", null, "search-primary");
+  field(primary, "q", "キーワード / KB番号", params);
+  const input = primary.querySelector("input");
+  input.type = "search";
+  input.placeholder = "例：KB 123、エラーメッセージ、ファイルパス";
   const button = element("button", "検索");
   button.type = "submit";
-  form.append(button);
+  primary.append(button);
+  const details = element("details", null, "search-filters");
+  const summary = element("summary", "詳細条件");
+  const filters = element("div", null, "search-filter-fields");
+  field(filters, "mode", "検索方式", params, {auto: "自動", kb_id: "KB番号", fulltext: "全文", substring: "部分一致"});
+  field(filters, "product", "製品名", params);
+  field(filters, "filename", "添付ファイル名", params);
+  field(filters, "attachment_state", "添付状態", params, {"": "すべて", ...states});
+  field(filters, "limit", "1ページの表示件数", params, {25: "25件", 50: "50件", 100: "100件"});
+  filters.querySelector('select[name="limit"]').value = params.get("limit") || "50";
+  const filterCount = query => ["mode", "product", "filename", "attachment_state"].filter(
+    key => query.get(key) && query.get(key) !== "auto").length;
+  const updateSummary = query => {
+    const count = filterCount(query);
+    summary.textContent = count ? "詳細条件（" + count + "件設定）" : "詳細条件";
+  };
+  updateSummary(params);
+  details.append(summary, filters);
+  form.append(primary, details);
   const status = element("p", "", "meta");
   status.setAttribute("role", "status");
   const results = element("section");
@@ -322,13 +349,25 @@ async function searchScreen(root, params) {
     const query = new URLSearchParams(params);
     query.delete("page");
     for (const [name, value] of new FormData(form)) {
-      if (value.trim() && !(name === "mode" && value === "auto")) query.set(name, value);
+      const isDefault = (name === "mode" && value === "auto") || (name === "limit" && value === "50");
+      if (value.trim() && !isDefault) query.set(name, value);
       else query.delete(name);
     }
     return query;
   };
   async function update(query) {
     if (!root.isConnected) return;
+    if (dashboard) {
+      const hasQuery = query.get("q")?.trim() || filterCount(query) ||
+        ["fetched_from", "fetched_to", "updated_from", "updated_to"].some(key => query.has(key));
+      dashboard.hidden = Boolean(hasQuery);
+      status.hidden = results.hidden = !hasQuery;
+      if (!hasQuery) {
+        results.replaceChildren();
+        results.removeAttribute("aria-busy");
+        return;
+      }
+    }
     pending = new AbortController();
     const {signal} = pending;
     const request = new URLSearchParams(query);
@@ -338,8 +377,10 @@ async function searchScreen(root, params) {
     try {
       const response = await api("search?" + request, signal);
       if (signal.aborted || !root.isConnected) return;
-      renderResults(results, query, response);
-      status.textContent = response.items.length ? "検索結果 " + response.items.length + "件（このページ）" : "";
+      renderResults(results, query, response, route);
+      const count = response.total_items.toLocaleString("ja-JP");
+      const pages = response.total_pages.toLocaleString("ja-JP");
+      status.textContent = "全 " + count + " 件・全 " + pages + " ページ";
     } catch (error) {
       if (signal.aborted || !root.isConnected) return;
       results.replaceChildren();
@@ -352,7 +393,8 @@ async function searchScreen(root, params) {
     clearTimeout(timer);
     pending?.abort();
     const query = formQuery();
-    history.replaceState(null, "", "#search" + (query.size ? "?" + query : ""));
+    updateSummary(query);
+    history.replaceState(null, "", "#" + route + (query.size ? "?" + query : ""));
     timer = setTimeout(() => update(query), delay);
   }
   form.addEventListener("compositionstart", () => {
@@ -374,7 +416,7 @@ async function searchScreen(root, params) {
   await update(params);
 }
 
-function renderResults(root, params, {items, page, has_more: hasMore}) {
+function renderResults(root, params, {items, page, has_more: hasMore, total_pages: totalPages}, route) {
   root.replaceChildren();
   if (!items.length) root.append(element("p", "該当するKBはありません。"));
   for (const item of items) {
@@ -390,12 +432,12 @@ function renderResults(root, params, {items, page, has_more: hasMore}) {
   const pageLink = (label, target) => {
     const query = new URLSearchParams(params);
     query.set("page", target);
-    return link(label, "#search?" + query);
+    return link(label, "#" + route + "?" + query);
   };
   if (page > 1) controls.append(pageLink("前へ", page - 1));
-  controls.append(element("span", page + "ページ"));
+  controls.append(element("span", page + " / " + totalPages + " ページ"));
   if (hasMore) controls.append(pageLink("次へ", page + 1));
-  root.append(controls);
+  if (totalPages) root.append(controls);
 }
 
 function sourceLink(url) {
@@ -469,7 +511,7 @@ async function render() {
   try {
     if (screen === "search") await searchScreen(root, new URLSearchParams(query));
     else if (screen === "article") await articleScreen(root, new URLSearchParams(query));
-    else await overviewScreen(root);
+    else await overviewScreen(root, new URLSearchParams(query));
   } catch (error) {
     root.append(element("p", error.message || "読み込みに失敗しました。", "error"));
   } finally {
