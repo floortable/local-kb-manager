@@ -199,13 +199,18 @@ def archive_file(path, directory, expected_hash):
     try:
         if digest(read_file(claimed)) != expected_hash:
             return
-        # A hard link publishes atomically and never overwrites an existing archive.
-        os.link(claimed, directory / f"{name}.json", follow_symlinks=False)
+        # A directory reserved exclusively for this move makes rename safe
+        # without requiring permission to hard-link a producer-owned file.
+        destination = directory / name
+        destination.mkdir()
+        try:
+            os.rename(claimed, destination / path.name)
+        except OSError:
+            destination.rmdir()
+            raise
         published = True
     finally:
-        if published:
-            claimed.unlink()
-        else:
+        if not published:
             try:
                 os.link(claimed, path, follow_symlinks=False)
             except FileExistsError:

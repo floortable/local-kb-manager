@@ -17,6 +17,8 @@ curl http://127.0.0.1:8080/readyz
 
 スタンドアロン版Composeを利用する場合は、上記の `docker compose` を `docker-compose` に置き換えます。
 
+取り込み済みJSONを自動で `Archive/` に移す場合は、通常の起動コマンドに `-f compose.yaml -f compose.archive.yaml` を付けます。これは `.env` の設定項目ではありません。ディレクトリの準備と起動コマンドは [自動アーカイブの手順](#ubuntuで取り込み済みjsonをアーカイブ) を参照してください。
+
 ## プロキシが必要なUbuntu
 
 最初に `docker pull python:3.13-slim` を試し、ベースイメージを取得できるか確認します。UbuntuのシェルやComposeの `.env` にプロキシを設定していても、Dockerデーモンは別プロセスです。通常のrootful Docker Engineでは、管理者が既存の `/etc/docker/daemon.json` に次の設定をマージします。接続先は環境に合う値に置き換えてください。
@@ -93,7 +95,7 @@ curl -G http://127.0.0.1:8080/api/v1/search --data-urlencode 'q=/var/log' --data
 
 ## Ubuntuで取り込み済みJSONをアーカイブ
 
-既定の入力マウントは読み取り専用です。自動移動を有効にする場合は、同じUbuntu上で次のように設定します。入力はローカルのext4等、ハードリンクが使えるファイルシステムに置き、`Archive` は入力ディレクトリ配下の同じファイルシステム上に作ります。
+既定の入力マウントは読み取り専用です。追加のComposeファイル `compose.archive.yaml` を読み込むと、Importerに `--archive` が渡り、入力マウントが書き込み可能になります。このファイルはリポジトリに含まれています。`Archive` は入力ディレクトリ配下の同じファイルシステム上に作ります。
 
 ```sh
 mkdir -p /srv/kb/incoming/Archive /srv/kb/database
@@ -114,7 +116,7 @@ docker compose -f compose.yaml -f compose.archive.yaml up -d --build
 docker compose logs kb-importer
 ```
 
-この構成ではDBへのコミット後、SHA-256で内容を再照合してから `Archive/` へ移します。既に保存済みで内容が一致するJSONも対象です。Archiveのファイル名は衝突回避用のUUIDで、取り込み時のファイル名はDBの取得履歴に記録されます。失敗や不正な入力は入力側に残します。移動中に出力元が同名ファイルを更新した場合も、新しいファイルを上書きせず保持します。中断時には入力側に `vki-pending-*.json` が残る場合があり、次の走査で再確認されます。
+この構成ではDBへのコミット後、SHA-256で内容を再照合してから `Archive/<UUID>/<ファイル名>` へ移します。既に保存済みで内容が一致するJSONも対象です。失敗や不正な入力は入力側に残します。移動中に出力元が同名ファイルを更新した場合も、新しいファイルを上書きせず保持します。中断時や元の名前に戻せなかった場合は入力側に `vki-pending-*.json` が残り、次の走査で再確認されます。
 
 同じ入力ディレクトリにはImporterを1つだけ実行してください。出力元は一時ファイルへ書いてからリネームして公開してください。既存JSONを直接開いて書き換える出力元では、同時更新を安全に扱えないため自動移動を有効にしないでください。Archive内のファイルは手動で削除できます。無効に戻すには `docker compose -f compose.yaml up -d` を実行します。
 
@@ -125,7 +127,7 @@ docker compose logs kb-importer
 | Composeのビルドでタイムアウトや証明書エラー | `docker pull python:3.13-slim` を試します。社内レジストリを指定済みなら、そのイメージで試してください。[プロキシ設定](#プロキシが必要なubuntu) |
 | Ubuntu自身では8080に接続できるが、別PCでは表示できない | WebはUbuntuの `127.0.0.1` に公開しています。[SSHトンネルで接続](#別pcからブラウザで接続する) |
 | JSONを置いたが表示されない、または失敗件数が増えた | マウント先、ファイルの位置・権限、走査間隔、[DBに記録された失敗理由](#json取り込みの失敗理由を確認する)を確認します。 |
-| JSONがArchiveに移動しない | [アーカイブ用Compose設定](#ubuntuで取り込み済みjsonをアーカイブ)の有効化、DBに保存された取得結果、入力とArchiveの書き込み権限、ハードリンク対応を確認します。 |
+| JSONがArchiveに移動しない | [アーカイブ用Compose設定](#ubuntuで取り込み済みjsonをアーカイブ)の有効化、DBに保存された取得結果、入力とArchiveの書き込み・リネーム権限を確認します。 |
 
 ### 別PCからブラウザで接続する
 

@@ -60,7 +60,7 @@ class ImportTest(unittest.TestCase):
             self.assertFalse(success.exists())
             self.assertTrue(failure.exists())
             self.assertTrue(invalid.exists())
-            archived = list((root / "Archive").glob("*.json"))
+            archived = list((root / "Archive").glob("*/*.json"))
             self.assertEqual([file.read_bytes() for file in archived], [payload])
             self.assertEqual(self.count("fetch_events"), 2)
 
@@ -105,7 +105,20 @@ class ImportTest(unittest.TestCase):
             scan(self.db, root, None, archive=True)
             self.assertFalse(source.exists())
             self.assertEqual(self.count("fetch_events"), 1)
-            self.assertEqual(len(list((root / "Archive").iterdir())), 1)
+            self.assertEqual(len(list((root / "Archive").glob("*/*.json"))), 1)
+
+    def test_archive_publish_does_not_require_hard_links(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "article.json"
+            archive = root / "Archive"
+            archive.mkdir()
+            source.write_bytes(b"saved version")
+            with patch("vki.importer.os.link", side_effect=PermissionError(1, "Operation not permitted")):
+                archive_file(source, archive, digest(b"saved version"))
+            self.assertFalse(source.exists())
+            saved, = archive.glob("*/article.json")
+            self.assertEqual(saved.read_bytes(), b"saved version")
 
     def test_lowercase_status_retries_previous_rejection(self):
         with tempfile.TemporaryDirectory() as directory:
