@@ -57,3 +57,30 @@ curl -G http://127.0.0.1:8080/api/v1/search --data-urlencode 'q=/var/log' --data
 `mode` は `auto`、`kb_id`、`fulltext`、`substring`。絞り込みは `product`、`filename`、`attachment_state` と、`fetched_from` / `fetched_to`、`updated_from` / `updated_to` を受け付けます。日時にはUTCオフセットを指定します。開始は含み、終了は含みません。ページは `page` と `limit` で指定します。
 
 マイグレーション002は保存済みの現行版から全文・部分一致索引を作成します。コンテナのSQLiteにはFTS5の `unicode61` と `trigram` が必要です。
+
+## Ubuntuで取り込み済みJSONをアーカイブ
+
+既定の入力マウントは読み取り専用です。自動移動を有効にする場合は、同じUbuntu上で次のように設定します。入力はローカルのext4等、ハードリンクが使えるファイルシステムに置き、`Archive` は入力ディレクトリ配下の同じファイルシステム上に作ります。
+
+```sh
+mkdir -p /srv/kb/incoming/Archive /srv/kb/database
+```
+
+`.env` の例です。入力とArchiveの両ディレクトリに対して、指定UID/GIDがファイルの移動と作成をできるようにします。
+
+```dotenv
+VKI_INCOMING_DIR=/srv/kb/incoming
+VKI_DATABASE_DIR=/srv/kb/database
+VKI_UID=1000
+VKI_GID=1000
+```
+
+```sh
+docker compose -f compose.yaml -f compose.archive.yaml config --quiet
+docker compose -f compose.yaml -f compose.archive.yaml up -d --build
+docker compose logs kb-importer
+```
+
+この構成ではDBへのコミット後、SHA-256で内容を再照合してから `Archive/` へ移します。既に保存済みで内容が一致するJSONも対象です。Archiveのファイル名は衝突回避用のUUIDで、取り込み時のファイル名はDBの取得履歴に記録されます。失敗や不正な入力は入力側に残します。移動中に出力元が同名ファイルを更新した場合も、新しいファイルを上書きせず保持します。中断時には入力側に `vki-pending-*.json` が残る場合があり、次の走査で再確認されます。
+
+同じ入力ディレクトリにはImporterを1つだけ実行してください。出力元は一時ファイルへ書いてからリネームして公開してください。既存JSONを直接開いて書き換える出力元では、同時更新を安全に扱えないため自動移動を有効にしないでください。Archive内のファイルは手動で削除できます。無効に戻すには `docker compose -f compose.yaml up -d` を実行します。

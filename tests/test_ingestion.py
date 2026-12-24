@@ -1,10 +1,13 @@
 import json
+import os
 import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from vki.importer import scan
+from vki.importer import archive_file, scan
+from vki.normalize import digest
 from vki.search import search
 from vki.views import article, overview
 
@@ -37,6 +40,72 @@ class ImportTest(unittest.TestCase):
         self.assertEqual(tuple(self.db.execute(
             "SELECT filename, display_updated_time, updated_at FROM article_attachments").fetchone()),
             ("example-guide.txt", "01-02-2026 03:04", None))
+
+    def test_archive_only_committed_successes_and_retry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            success = root / "success.json"
+            failure = root / "failure.json"
+            invalid = root / "invalid.json"
+            record = {"articleNumber": "101", "title": "Example", "url": "https://example.org/101",
+                      "products": [], "Status": "ok", "parsed": True, "body": "Example body"}
+            payload = json.dumps(record).encode()
+            success.write_bytes(payload)
+            failure.write_text(json.dumps({**record, "Status": "error"}))
+            invalid.write_text("{")
+            scan(self.db, root, None)
+            self.assertTrue(success.exists())
+            self.assertFalse((root / "Archive").exists())
+            scan(self.db, root, None, archive=True)
+            self.assertFalse(success.exists())
+            self.assertTrue(failure.exists())
+            self.assertTrue(invalid.exists())
+            archived = list((root / "Archive").glob("*.json"))
+            self.assertEqual([file.read_bytes() for file in archived], [payload])
+            self.assertEqual(self.count("fetch_events"), 2)
+
+    def test_archive_rechecks_replaced_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "article.json"
+            archive = root / "Archive"
+            archive.mkdir()
+            source.write_bytes(b"saved version")
+            original_rename = os.rename
+
+            def publish_before_claim(old, claimed):
+                replacement = root / "new.tmp"
+                replacement.write_bytes(b"new version")
+                os.replace(replacement, old)
+                original_rename(old, claimed)
+
+            with patch("vki.importer.os.rename", side_effect=publish_before_claim):
+                archive_file(source, archive, digest(b"saved version"))
+            self.assertEqual(source.read_bytes(), b"new version")
+            self.assertEqual(list(archive.iterdir()), [])
+
+    def test_archive_waits_for_database_commit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "article.json"
+            source.write_text(json.dumps({
+                "articleNumber": "101", "title": "Example", "url": "https://example.org/101",
+                "products": [], "Status": "ok", "parsed": True, "body": "Example body",
+            }))
+            self.db.executescript("""
+                CREATE TRIGGER fail_import BEFORE INSERT ON import_files
+                BEGIN SELECT raise(ABORT, 'simulated write failure'); END;
+            """)
+            with self.assertRaises(sqlite3.IntegrityError):
+                scan(self.db, root, None, archive=True)
+            self.assertTrue(source.exists())
+            self.assertEqual(self.count("fetch_events"), 0)
+            self.assertEqual(list((root / "Archive").iterdir()), [])
+            self.db.execute("DROP TRIGGER fail_import")
+            scan(self.db, root, None, archive=True)
+            self.assertFalse(source.exists())
+            self.assertEqual(self.count("fetch_events"), 1)
+            self.assertEqual(len(list((root / "Archive").iterdir())), 1)
 
     def test_history_restore_and_late_arrival(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -1,0 +1,5 @@
+services:
+  kb-importer:
+    command: ["watch", "--archive"]
+    volumes:
+      - "${VKI_INCOMING_DIR:-./data/incoming}:/data/incoming:rw"

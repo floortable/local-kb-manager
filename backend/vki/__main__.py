@@ -103,6 +103,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("command", choices=("migrate", "scan", "watch", "serve"))
     parser.add_argument("--incoming", type=Path, default=Path("/data/incoming"))
+    parser.add_argument("--archive", action="store_true", help="Move saved JSON to incoming/Archive")
     args = parser.parse_args()
     if args.command == "migrate":
         migrate()
@@ -119,7 +120,7 @@ def main():
             raise RuntimeError("Run migrate before importing")
         while True:
             try:
-                scan(db, args.incoming, zone)
+                scan(db, args.incoming, zone, archive=args.archive)
             except (OSError, sqlite3.OperationalError):
                 if args.command == "scan":
                     raise

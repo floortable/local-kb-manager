@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 import re
 import stat
@@ -175,9 +176,51 @@ def read_file(path):
         return data
 
 
-def scan(db, root, zone):
+def archive_file(path, directory, expected_hash):
+    """Claim a pathname before the final hash check so a producer rename cannot race the move."""
+    if digest(read_file(path)) != expected_hash:
+        return
+    name = str(uuid4())
+    claimed = path.parent / f"vki-pending-{name}.json"
+    os.rename(path, claimed)
+    published = False
+    try:
+        if digest(read_file(claimed)) != expected_hash:
+            return
+        # A hard link publishes atomically and never overwrites an existing archive.
+        os.link(claimed, directory / f"{name}.json", follow_symlinks=False)
+        published = True
+    finally:
+        if published:
+            claimed.unlink()
+        else:
+            try:
+                os.link(claimed, path, follow_symlinks=False)
+            except FileExistsError:
+                # The producer has already published a new file. Keep both inputs.
+                pass
+            else:
+                claimed.unlink()
+
+
+def try_archive(path, directory, file_hash):
+    if directory is None:
+        return
+    try:
+        archive_file(path, directory, file_hash)
+    except OSError as exc:
+        logging.warning("Could not archive input (errno %s); retrying on a later scan.", exc.errno)
+
+
+def scan(db, root, zone, *, archive=False):
     if not root.is_dir():
         raise OSError("Incoming directory is unavailable")
+    archive_dir = None
+    if archive:
+        archive_dir = root / "Archive"
+        archive_dir.mkdir(exist_ok=True)
+        if not stat.S_ISDIR(archive_dir.lstat().st_mode):
+            raise OSError("Archive must be a directory under incoming")
     pending = []
     for path in sorted(root.glob("*.json")):
         if path.is_symlink():
@@ -186,8 +229,10 @@ def scan(db, root, zone):
         try:
             raw = read_file(path)
             file_hash = digest(raw)
-            previous = db.execute("SELECT file_hash FROM import_files WHERE path=?", (path.name,)).fetchone()
+            previous = db.execute("SELECT file_hash,error FROM import_files WHERE path=?", (path.name,)).fetchone()
             if previous and previous[0] == file_hash:
+                if previous["error"] is None:
+                    try_archive(path, archive_dir, file_hash)
                 continue
             record, raw_hash = prepare(raw)
             pending.append((fetched(field(record, "fetchedAt")) or "", path.name, raw, record, raw_hash, file_hash))
@@ -200,6 +245,8 @@ def scan(db, root, zone):
             ingest(db, path, raw, record, raw_hash, zone)
             event = db.execute("SELECT error FROM fetch_events WHERE raw_hash=?", (raw_hash,)).fetchone()
             mark(db, path, file_hash, event["error"])
+        if event["error"] is None:
+            try_archive(root / path, archive_dir, file_hash)
 
 
 def mark(db, path, file_hash, error):
