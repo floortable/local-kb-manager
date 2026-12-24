@@ -617,7 +617,8 @@ async function searchScreen(root, params, home, overview) {
       renderResults(results, query, response);
       const count = response.total_items.toLocaleString("ja-JP");
       const pages = response.total_pages.toLocaleString("ja-JP");
-      status.textContent = "全 " + count + " 件・全 " + pages + " ページ";
+      status.textContent = "全 " + count + " 件・全 " + pages + " ページ" +
+        (response.approximate ? " · 表記が近い語で検索" : "");
     } catch (error) {
       if (signal.aborted || !root.isConnected) return;
       results.replaceChildren();

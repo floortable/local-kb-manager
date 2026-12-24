@@ -1,4 +1,5 @@
 import re
+from string import ascii_lowercase, digits
 from uuid import uuid4
 
 from .normalize import fetched
@@ -6,6 +7,47 @@ from .normalize import fetched
 
 def quote_fts(value):
     return '"' + value.replace('"', '""') + '"'
+
+
+def nearby_terms(db, word):
+    alphabet = ascii_lowercase + digits
+    candidates = set()
+    for index, char in enumerate(word):
+        before, after = word[:index], word[index + 1:]
+        candidates.add(before + after)
+        candidates.update(before + letter + after for letter in alphabet if letter != char)
+        if after and after[0] != char:
+            candidates.add(before + after[0] + char + after[1:])
+    for index in range(len(word) + 1):
+        before, after = word[:index], word[index:]
+        candidates.update(before + letter + after for letter in alphabet)
+    candidates.discard(word)
+    ordered = sorted(candidates)
+    matches = []
+    for offset in range(0, len(ordered), 400):
+        batch = ordered[offset:offset + 400]
+        placeholders = ",".join("?" for _ in batch)
+        matches.extend(db.execute(f"""
+            SELECT term, doc FROM article_terms WHERE term IN ({placeholders})
+            ORDER BY doc DESC, term LIMIT 6
+        """, batch))
+    return [term for term, _ in sorted(matches, key=lambda row: (-row[1], row[0]))[:6]]
+
+
+def approximate_match(db, query, exact_parts):
+    words = query.lower().split()
+    if not 1 <= len(words) <= 6 or not all(re.fullmatch(r"[a-z0-9]+", word) for word in words):
+        return None
+    alternatives = []
+    for index, word in enumerate(words):
+        if not 4 <= len(word) <= 24 or word.isdigit():
+            continue
+        nearby = nearby_terms(db, word)
+        if nearby:
+            parts = list(exact_parts)
+            parts[index] = "(" + " OR ".join(map(quote_fts, nearby)) + ")"
+            alternatives.append("(" + " AND ".join(parts) + ")")
+    return " OR ".join(alternatives) or None
 
 
 def highlighted_parts(text, start, end):
@@ -50,6 +92,7 @@ def search(db, q="", mode="auto", product="", fetched_from="", fetched_to="",
         raise ValueError("Invalid pagination")
     q = q.strip()
     kb = re.fullmatch(r"(?:KB\s*)?([0-9]{1,32})", q, re.IGNORECASE)
+    allow_approximate = mode == "auto" and bool(q) and kb is None
     if mode == "auto":
         mode = "kb_id" if kb else "fulltext"
 
@@ -116,6 +159,13 @@ def search(db, q="", mode="auto", product="", fetched_from="", fetched_to="",
         WHERE {' AND '.join(where)}
     """
     total_items = db.execute("SELECT count(*) " + matching, args).fetchone()[0]
+    approximate = False
+    if total_items == 0 and allow_approximate:
+        fallback = approximate_match(db, q, parts)
+        if fallback:
+            args[0] = fallback
+            total_items = db.execute("SELECT count(*) " + matching, args).fetchone()[0]
+            approximate = total_items > 0
     total_pages = (total_items + limit - 1) // limit
     page = min(page, max(1, total_pages))
     nonce = uuid4().hex
@@ -156,4 +206,4 @@ def search(db, q="", mode="auto", product="", fetched_from="", fetched_to="",
         item["title_match"] = highlighted_parts(title_excerpt, start, end)
         items.append(item)
     return {"page": page, "limit": limit, "total_items": total_items, "total_pages": total_pages,
-            "has_more": page < total_pages, "items": items}
+            "has_more": page < total_pages, "approximate": approximate, "items": items}

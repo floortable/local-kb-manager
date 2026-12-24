@@ -96,6 +96,7 @@ class ImportTest(unittest.TestCase):
 
     def test_search_pagination_counts_all_matches(self):
         self.db.executescript((ROOT / "backend/vki/002.sql").read_text())
+        self.db.executescript((ROOT / "backend/vki/008.sql").read_text())
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             for index in range(54):
@@ -309,6 +310,7 @@ class ImportTest(unittest.TestCase):
             path.write_text(json.dumps(record), encoding="utf-8")
             scan(self.db, root, None)
             self.db.executescript((ROOT / "backend/vki/002.sql").read_text())
+            self.db.executescript((ROOT / "backend/vki/008.sql").read_text())
             self.assertEqual(len(search(self.db, "obsolete")["items"]), 1)
             record.update(body="Issue\nService stops unexpectedly.\n\nResolution\nCheck current /var/log/new.log before restarting.\n\nAttachments\ntrace.tar.gz\nDownload",
                           fetchedAt="2026-01-02T00:00:00Z")
@@ -327,6 +329,16 @@ class ImportTest(unittest.TestCase):
                 self.assertEqual(search(self.db, query, mode=mode, prefix="1")["items"][0]["article_number"], "123")
             self.assertFalse(search(self.db, "Kernel curr ", mode="fulltext", prefix="1")["items"])
             self.assertFalse(search(self.db, 'unrelated" OR Kern', prefix="1")["items"])
+            self.assertFalse(search(self.db, "Kernel current")["approximate"])
+            for typo in ("curent", "currnet", "currxnt", "currentt"):
+                match = search(self.db, "Kernel " + typo, product="Example Platform")
+                self.assertTrue(match["approximate"], typo)
+                self.assertEqual(match["items"][0]["article_number"], "123")
+                self.assertIn("current", [part["text"] for part in match["items"][0]["body_match"]
+                                          if part["match"]])
+                self.assertFalse(search(self.db, typo, mode="fulltext")["items"])
+            self.assertFalse(search(self.db, "Kernel curent", product="Other")["items"])
+            self.assertFalse(search(self.db, "KB 124")["approximate"])
             result = search(self.db, "Kernel curr", mode="fulltext", prefix="1")["items"][0]
             self.assertEqual(result["summary"], "Service stops unexpectedly.")
             self.assertEqual([part["text"] for part in result["title_match"] if part["match"]], ["Kernel"])
