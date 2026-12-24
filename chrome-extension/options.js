@@ -1,4 +1,4 @@
-import {templateURL} from "./match.mjs";
+import {compileTemplates} from "./match.mjs";
 import {drawIcon, states} from "./icons.mjs";
 
 const form = document.querySelector("#settings");
@@ -27,7 +27,7 @@ form.addEventListener("submit", async event => {
     const settings = Object.fromEntries(fields.map(name => [name, data.get(name).trim()]));
     settings.enabled = data.has("enabled");
     settings.autoQueue = data.has("autoQueue");
-    const target = templateURL(settings.template);
+    const targets = compileTemplates(settings.template);
     if (settings.updatedSelector) {
       document.querySelector(settings.updatedSelector);
       if (!settings.queueToken) throw new Error("更新確認には共有キューのトークンが必要です。");
@@ -42,7 +42,7 @@ form.addEventListener("submit", async event => {
     }
     settings.server = server.origin;
     const origin = url => url.protocol + "//" + url.hostname + "/*";
-    const origins = new Set([origin(server), origin(target)]);
+    const origins = new Set([origin(server), ...targets.map(({url}) => origin(url))]);
     if (settings.enabled && !await chrome.permissions.request({
       origins: [...origins],
     })) {

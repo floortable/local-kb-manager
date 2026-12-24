@@ -204,7 +204,7 @@ function extensionPanel() {
     "ZIPをWindows PCの固定の場所に展開します。",
     "Chromeで chrome://extensions/ を開き、デベロッパー モードをオンにします。",
     "「パッケージ化されていない拡張機能を読み込む」から、manifest.json がある chrome-extension フォルダを選びます。",
-    "フクロウのアイコンから「設定」を開き、対象URLテンプレート（KB番号を {id} に置換）、このLocal KBのURL、共有キューのトークンを設定します。",
+    "フクロウのアイコンから「設定」を開き、対象URLテンプレート（1行に1パターン、KB番号を {id} に置換）、このLocal KBのURL、共有キューのトークンを設定します。",
     "自動確認と自動依頼を有効にして保存し、Chromeが示すサイトへのアクセスを許可します。",
   ]) instructions.append(element("li", step));
   help.append(element("summary", "Windowsでのインストール・更新方法"), instructions,
