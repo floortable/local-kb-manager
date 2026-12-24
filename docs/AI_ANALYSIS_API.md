@@ -31,6 +31,12 @@ curl -fsS -H "Authorization: Bearer $VKI_ANALYSIS_TOKEN" -H 'Content-Type: appli
 
 `X-Analysis-Model` は任意です。受付結果は `analysis_id`、`validation_status`、`duplicate` を返します。同じ対象版・プロンプト版・モデル・回答の再送は重複登録しません。Schemaや引用の不一致はHTTP `422` を返し、保存しません。不正なJSONは `400`、トークンの不足は `401`、対象がない場合は `404` です。
 
+### 回答のJSONが壊れていた場合
+
+回答オブジェクトを囲む単独のMarkdownコードブロック、UTF-8 BOM、配列・オブジェクトの末尾カンマ、文字列内の生の改行・タブは、値を変えずに読み取れます。受付応答の `normalizations` に適用した補正が入ります。UIから回答を貼り付けたときも、APIに直接送ったときも同じ処理です。
+
+不正なエスケープ、閉じていない引用符、途中で切れた回答、重複キーなどは保存しません。この場合はHTTP `400` と `error: "invalid_analysis_json"` を返し、位置を特定できる場合は、送ったテキストに対する1始まりの `line` と `column` を返します。記事詳細の「AI分析」では、入力を保持したままエラーとAI用の修復依頼を表示します。構文を補正できた場合も、Schemaと原文引用の検証は通常どおりです。
+
 `GET /api/v1/articles/{number}/analysis` は、対象版の分析一覧と分析結果、AI原回答、修正後の値、項目別の確認状態を返します。`version` と `id` で過去版や過去の分析を選べます。
 
 ## 回答の仕様

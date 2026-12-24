@@ -17,6 +17,7 @@ from .analyses import (
     MissingAnalysisTarget, ReviewConflict, analysis_package, analysis_result, category_catalog,
     manage_category, review_field, submit_analysis,
 )
+from .analysis_json import AnalysisJSONError, parse_analysis_json
 from .analysis_schema import AnalysisError
 from .importer import now, scan
 from .queue import enqueue, prune_imported, queue_status
@@ -232,13 +233,19 @@ class HealthHandler(BaseHTTPRequestHandler):
                         if not 1 <= length <= 512 * 1024:
                             raise AnalysisError("JSONのサイズが上限を超えたか、本文がありません")
                         self.connection.settimeout(5)
-                        payload = json.loads(self.rfile.read(length))
+                        raw = self.rfile.read(length)
                         if action == "analysis":
+                            payload, fixes = parse_analysis_json(raw)
+                            query = parse_qs(urlsplit(self.path).query, max_num_fields=4)
+                            version = query.get("version", [None])[0]
+                            if version and (not isinstance(payload, dict) or payload.get("article_version_id") != version):
+                                raise AnalysisError("現在指定しているKBの版と回答の版IDが一致しません")
                             data = submit_analysis(db, number, payload, self.headers.get("X-Analysis-Model"))
+                            data["normalizations"] = fixes
                         elif action == "analysis/review":
-                            data = review_field(db, number, payload)
+                            data = review_field(db, number, json.loads(raw))
                         else:
-                            data = manage_category(db, payload)
+                            data = manage_category(db, json.loads(raw))
                     else:
                         query = parse_qs(urlsplit(self.path).query, max_num_fields=4)
                         version = query.get("version", [None])[0]
@@ -259,6 +266,9 @@ class HealthHandler(BaseHTTPRequestHandler):
             code, data = 409, {"error": "conflict", "message": "他の更新と競合しました。表示を更新し、入力値を確認してください。"}
         except AnalysisError as exc:
             code, data = 422, {"error": "invalid_analysis", "message": str(exc)}
+        except AnalysisJSONError as exc:
+            code, data = 400, {"error": "invalid_analysis_json", "message": str(exc),
+                               "line": exc.line, "column": exc.column}
         except (ValueError, TypeError, OverflowError, RecursionError, sqlite3.ProgrammingError):
             code, data = 400, {"error": "invalid_parameters"}
         except (OSError, sqlite3.Error):
