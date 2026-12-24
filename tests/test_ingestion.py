@@ -144,6 +144,24 @@ class ImportTest(unittest.TestCase):
             self.assertEqual(self.count("article_versions"), 1)
             self.assertEqual(self.db.execute("SELECT count(*) FROM fetch_events WHERE error IS NOT NULL").fetchone()[0], 2)
 
+    def test_current_file_errors_clear_but_fetch_history_remains(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            corrected, moved = root / "corrected.json", root / "moved.json"
+            record = {"articleNumber": "101", "title": "Example", "url": "https://example.org/101",
+                      "products": [], "status": "error", "parsed": False, "body": "Example"}
+            corrected.write_text(json.dumps(record))
+            moved.write_text(json.dumps({**record, "articleNumber": "102"}))
+            scan(self.db, root, None)
+            self.assertEqual(overview(self.db)["metrics"]["files_with_errors"], 2)
+            corrected.write_text(json.dumps({**record, "status": "ok", "parsed": True}))
+            moved.rename(root / "moved.off")
+            scan(self.db, root, None)
+            metrics = overview(self.db)["metrics"]
+            self.assertEqual(metrics["files_with_errors"], 0)
+            self.assertEqual(metrics["failed_fetches"], 2)
+            self.assertEqual(metrics["articles"], 1)
+
     def test_history_restore_and_late_arrival(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

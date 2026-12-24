@@ -55,7 +55,8 @@ async function overviewScreen(root) {
   const {metrics, recent, products} = await api("overview");
   const grid = element("div", null, "grid");
   for (const [key, label] of Object.entries({
-    articles: "登録KB", versions: "保存済みの版", changes: "内容変更", failed_fetches: "取得失敗",
+    articles: "登録KB", versions: "保存済みの版", changes: "内容変更",
+    files_with_errors: "要対応の入力ファイル",
   })) {
     const card = element("div", label, "metric");
     card.append(element("strong", metrics[key].toLocaleString("ja-JP")));
@@ -72,8 +73,8 @@ async function overviewScreen(root) {
   byProduct.append(listing(products, item =>
     link(item.name + " · " + item.articles + "件", "#search?" + new URLSearchParams({product: item.name})),
   "製品データはまだありません。"));
-  root.append(grid, element("p", "最終ファイル確認 " + (metrics.last_file_check || "未確認") +
-    " · エラーのある入力ファイル " + metrics.files_with_errors + "件", "meta"), activity, byProduct);
+  root.append(grid, element("p", "最終ファイル確認 " + (metrics.last_file_check || "未確認"), "meta"),
+    activity, byProduct);
 }
 
 function field(form, name, text, params, options) {

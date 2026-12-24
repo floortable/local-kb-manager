@@ -239,7 +239,8 @@ def scan(db, root, zone, *, archive=False):
         if not stat.S_ISDIR(archive_dir.lstat().st_mode):
             raise OSError("Archive must be a directory under incoming")
     pending = []
-    for path in sorted(root.glob("*.json")):
+    # Unlike glob, a failed directory read raises and leaves current errors intact.
+    for path in sorted(entry for entry in root.iterdir() if entry.name.endswith(".json")):
         if path.is_symlink():
             continue
         file_hash = ""
@@ -264,6 +265,19 @@ def scan(db, root, zone, *, archive=False):
             mark(db, path, file_hash, event["error"])
         if event["error"] is None:
             try_archive(root / path, archive_dir, file_hash)
+    clear_missing_errors(db, root)
+
+
+def clear_missing_errors(db, root):
+    missing = []
+    for row in db.execute("SELECT path FROM import_files WHERE error IS NOT NULL"):
+        try:
+            (root / row["path"]).lstat()
+        except FileNotFoundError:
+            missing.append((row["path"],))
+    if missing:
+        with db:
+            db.executemany("DELETE FROM import_files WHERE path=? AND error IS NOT NULL", missing)
 
 
 def mark(db, path, file_hash, error):
