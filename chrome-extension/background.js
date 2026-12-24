@@ -5,12 +5,13 @@ const host = "org.local_kb_manager.queue";
 
 const checkGeneration = new Map();
 
-async function show(tabId, state, detail = "") {
+async function show(tabId, state, detail = "", number = null) {
   const title = states[state].label + (detail ? " · " + detail : "");
   await Promise.allSettled([
     chrome.action.setBadgeText({tabId, text: ""}),
     chrome.action.setIcon({tabId, imageData: {16: drawIcon(state, 16), 32: drawIcon(state, 32)}}),
     chrome.action.setTitle({tabId, title}),
+    chrome.storage.session.set({["kb-status-" + tabId]: {state, detail, number}}),
   ]);
 }
 
@@ -81,7 +82,7 @@ async function check(tabId, address) {
   let detail = "";
   try {
     if (checkGeneration.get(tabId) !== generation) return;
-    await show(tabId, "checking");
+    await show(tabId, "checking", "", number);
     let data = await lookup(config.server, number);
     let pageUpdated;
     state = data.status;
@@ -90,7 +91,7 @@ async function check(tabId, address) {
       state = pageUpdated ? (await lookup(config.server, number, pageUpdated)).status : "update_unknown";
     }
     if (checkGeneration.get(tabId) !== generation) return;
-    if (state === "missing" || state === "update_available") await show(tabId, state);
+    if (state === "missing" || state === "update_available") await show(tabId, state, "", number);
     if (config.autoQueue !== false && (state === "missing" || state === "update_available")) {
       const result = config.queueToken ? await appendShared(config, number, pageUpdated) :
         await chrome.runtime.sendNativeMessage(host, {number, queue: config.queue});
@@ -107,7 +108,7 @@ async function check(tabId, address) {
   }
   const current = await chrome.tabs.get(tabId).catch(() => null);
   if (current?.url === address && checkGeneration.get(tabId) === generation) {
-    await show(tabId, state, detail);
+    await show(tabId, state, detail, number);
   }
 }
 
@@ -117,5 +118,13 @@ chrome.tabs.onUpdated.addListener((id, change, tab) => {
 chrome.tabs.onActivated.addListener(({tabId}) => {
   void chrome.tabs.get(tabId).then(tab => check(tabId, tab.url)).catch(() => {});
 });
-chrome.action.onClicked.addListener(() => chrome.runtime.openOptionsPage());
-chrome.tabs.onRemoved.addListener(id => checkGeneration.delete(id));
+chrome.runtime.onMessage.addListener((message, sender, respond) => {
+  if (sender.url !== chrome.runtime.getURL("popup.html") || message?.type !== "refresh" ||
+      !Number.isInteger(message.tabId)) return;
+  void chrome.tabs.get(message.tabId).then(tab => check(tab.id, tab.url)).catch(() => {});
+  respond({ok: true});
+});
+chrome.tabs.onRemoved.addListener(id => {
+  checkGeneration.delete(id);
+  void chrome.storage.session.remove("kb-status-" + id);
+});

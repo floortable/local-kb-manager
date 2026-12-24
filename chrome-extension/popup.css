@@ -1,0 +1,6 @@
+body { margin: 0; width: 19rem; font: 14px/1.5 system-ui, sans-serif; color: #152638; }
+main { padding: 1rem; }
+h1 { font-size: 1.05rem; margin: .25rem 0; }
+#number, #detail { color: #4a5b6a; margin: 0; overflow-wrap: anywhere; }
+footer { display: flex; gap: .5rem; margin-top: 1rem; }
+button { border: 1px solid #7d8c99; border-radius: .35rem; background: #fff; color: inherit; padding: .35rem .7rem; cursor: pointer; }
