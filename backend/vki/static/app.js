@@ -443,7 +443,12 @@ function renderResults(root, params, {items, page, has_more: hasMore, total_page
 function sourceLink(url) {
   try {
     const target = new URL(url);
-    if (["https:", "http:"].includes(target.protocol)) return link("記事の参照元を開く", target.href);
+    if (["https:", "http:"].includes(target.protocol)) {
+      const source = link("記事の参照元を開く（新しいタブ）", target.href);
+      source.target = "_blank";
+      source.rel = "noopener noreferrer";
+      return source;
+    }
   } catch {
     return null;
   }
