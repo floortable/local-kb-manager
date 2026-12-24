@@ -4,12 +4,15 @@ import {drawIcon, states} from "./icons.mjs";
 const host = "org.local_kb_manager.queue";
 
 const checkGeneration = new Map();
+const iconData = state => ({16: drawIcon(state, 16), 32: drawIcon(state, 32)});
+
+void chrome.action.setIcon({imageData: iconData("inactive")}).catch(() => {});
 
 async function show(tabId, state, detail = "", number = null) {
   const title = states[state].label + (detail ? " · " + detail : "");
   await Promise.allSettled([
     chrome.action.setBadgeText({tabId, text: ""}),
-    chrome.action.setIcon({tabId, imageData: {16: drawIcon(state, 16), 32: drawIcon(state, 32)}}),
+    chrome.action.setIcon({tabId, imageData: iconData(state)}),
     chrome.action.setTitle({tabId, title}),
     chrome.storage.session.set({["kb-status-" + tabId]: {state, detail, number}}),
   ]);
@@ -72,7 +75,7 @@ async function check(tabId, address) {
   try {
     if (config?.enabled) number = articleNumber(config.template, address);
   } catch {
-    return;
+    number = null;
   }
   if (!number) {
     if (checkGeneration.get(tabId) === generation) await show(tabId, "inactive");
@@ -114,6 +117,7 @@ async function check(tabId, address) {
 
 chrome.tabs.onUpdated.addListener((id, change, tab) => {
   if (change.url || change.status === "complete") void check(id, change.url || tab.url);
+  else if (change.status === "loading") void check(id, tab.pendingUrl);
 });
 chrome.tabs.onActivated.addListener(({tabId}) => {
   void chrome.tabs.get(tabId).then(tab => check(tabId, tab.url)).catch(() => {});
@@ -127,4 +131,17 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
 chrome.tabs.onRemoved.addListener(id => {
   checkGeneration.delete(id);
   void chrome.storage.session.remove("kb-status-" + id);
+});
+
+async function refreshOpenTabs() {
+  for (const tab of await chrome.tabs.query({})) {
+    if (Number.isInteger(tab.id)) void check(tab.id, tab.active ? tab.url : undefined);
+  }
+}
+
+chrome.runtime.onInstalled.addListener(() => void refreshOpenTabs());
+chrome.runtime.onStartup.addListener(() => void refreshOpenTabs());
+chrome.permissions.onRemoved.addListener(() => void refreshOpenTabs());
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes.config) void refreshOpenTabs();
 });

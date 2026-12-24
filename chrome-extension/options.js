@@ -42,14 +42,16 @@ form.addEventListener("submit", async event => {
     }
     settings.server = server.origin;
     const origin = url => url.protocol + "//" + url.hostname + "/*";
-    const origins = new Set([origin(server)]);
-    if (settings.updatedSelector) origins.add(origin(target));
+    const origins = new Set([origin(server), origin(target)]);
     if (settings.enabled && !await chrome.permissions.request({
       origins: [...origins],
     })) {
       throw new Error("設定したホストへのアクセスを許可してください。");
     }
     await chrome.storage.local.set({config: settings});
+    const current = await chrome.permissions.getAll();
+    const obsolete = (current.origins || []).filter(pattern => !settings.enabled || !origins.has(pattern));
+    if (obsolete.length) await chrome.permissions.remove({origins: obsolete});
     message.textContent = "設定をこのChromeプロファイルに保存しました。";
   } catch (error) {
     message.textContent = error.message;
