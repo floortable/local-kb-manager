@@ -15,6 +15,17 @@ async function lookup(server, number) {
   return data;
 }
 
+async function appendShared(config, number) {
+  const url = new URL("/api/v1/queue", config.server);
+  const response = await fetch(url, {
+    method: "POST", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(5000),
+    headers: {"Content-Type": "application/json", Authorization: "Bearer " + config.queueToken},
+    body: JSON.stringify({number}),
+  });
+  if (!response.ok) throw new Error("Queue request failed");
+  return response.json();
+}
+
 async function check(tabId, address) {
   if (!address || !/^https?:\/\//i.test(address)) return;
   const settings = await chrome.storage.local.get("config");
@@ -37,14 +48,17 @@ async function check(tabId, address) {
       [text, title] = ["OK", "取り込み済み・KB更新 " + updated];
     } else {
       try {
-        const result = await chrome.runtime.sendNativeMessage(host, {number, queue: config.queue});
+        const result = config.queueToken ? await appendShared(config, number) :
+          await chrome.runtime.sendNativeMessage(host, {number, queue: config.queue});
         [text, title] = {
+          imported: ["OK", "取り込み済み"],
           queued: ["+", "未取り込み・追記済み"],
           pending: ["+", "未取り込み・キューに登録済み"],
           error: ["!", "追記に失敗。ファイルの設定と権限を確認してください。"],
         }[result.status];
       } catch {
-        [text, title] = ["!", "ローカルヘルパーに接続できません。"];
+        [text, title] = ["!", config.queueToken ? "共有キューへの追記に失敗しました。" :
+          "ローカルヘルパーに接続できません。"];
       }
     }
   } catch {

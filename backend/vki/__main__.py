@@ -1,4 +1,5 @@
 import argparse
+import hmac
 import json
 import logging
 import os
@@ -12,6 +13,7 @@ from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
 
 from .importer import scan
+from .queue import enqueue
 from .search import search
 from .views import article, inventory, overview
 
@@ -44,6 +46,36 @@ def migrate():
 
 
 class HealthHandler(BaseHTTPRequestHandler):
+    def do_POST(self):
+        token = os.environ.get("VKI_SHARED_QUEUE_TOKEN", "")
+        code, result = 404, {"error": "not_found"}
+        self.close_connection = True
+        if self.path == "/api/v1/queue" and token:
+            authorization = self.headers.get("Authorization", "")
+            if not hmac.compare_digest(authorization.encode(), ("Bearer " + token).encode()):
+                code, result = 401, {"error": "unauthorized"}
+            else:
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    if not 1 <= length <= 1024:
+                        raise ValueError("Invalid request size")
+                    self.connection.settimeout(5)
+                    request = json.loads(self.rfile.read(length))
+                    with closing(connect(read_only=True)) as db:
+                        state = enqueue(db, DB.with_name("pending-kb.txt"), request["number"])
+                    code, result = 200, {"status": state}
+                except (KeyError, TypeError, ValueError):
+                    code, result = 400, {"error": "invalid_parameters"}
+                except (OSError, sqlite3.Error):
+                    code, result = 503, {"error": "queue_unavailable"}
+        body = json.dumps(result).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):
         route = urlsplit(self.path)
         path = route.path

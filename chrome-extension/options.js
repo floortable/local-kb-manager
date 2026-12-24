@@ -3,7 +3,7 @@ import {templateURL} from "./match.mjs";
 const form = document.querySelector("#settings");
 const message = document.querySelector("#message");
 const {config} = await chrome.storage.local.get("config");
-for (const name of ["template", "server", "queue"]) {
+for (const name of ["template", "server", "queue", "queueToken"]) {
   form.elements[name].value = config?.[name] || "";
 }
 form.elements.enabled.checked = config?.enabled === true;
@@ -11,10 +11,10 @@ form.addEventListener("submit", async event => {
   event.preventDefault();
   try {
     const data = new FormData(form);
-    const settings = Object.fromEntries(["template", "server", "queue"].map(name => [name, data.get(name).trim()]));
+    const settings = Object.fromEntries(["template", "server", "queue", "queueToken"].map(name => [name, data.get(name).trim()]));
     settings.enabled = data.has("enabled");
     templateURL(settings.template);
-    if (!settings.queue.startsWith("/") || !settings.queue.endsWith(".txt")) {
+    if (!settings.queueToken && (!settings.queue.startsWith("/") || !settings.queue.endsWith(".txt"))) {
       throw new Error("追記先の .txt ファイルを絶対パスで指定してください。");
     }
     const server = new URL(settings.server);

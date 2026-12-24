@@ -29,6 +29,9 @@ services:
   kb-web:
     <<: *app
     command: serve
+    environment:
+      VKI_DB: /data/database/vki.sqlite3
+      VKI_SHARED_QUEUE_TOKEN: "${VKI_SHARED_QUEUE_TOKEN:-}"
     depends_on:
       migrate:
         condition: service_completed_successfully

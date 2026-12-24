@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Local KB Queue",
   "description": "Check article numbers against a local list and queue missing entries.",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "permissions": ["tabs", "storage", "nativeMessaging"],
   "optional_host_permissions": ["http://*/*", "https://*/*"],
   "background": {"service_worker": "background.js", "type": "module"},
