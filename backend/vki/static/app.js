@@ -23,6 +23,7 @@ function invalidateSearch(notify) {
   void fetch("/api/v1/search/cancel?" + query, {method: "POST", keepalive: true}).catch(() => {});
 }
 let lastHome = "#overview";
+let recaptureToken = "";
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -122,7 +123,7 @@ function homeContents(root, {metrics, recent, products, import_issues: issues, s
   }
   const lastCheck = element("p", "最終ファイル確認  " + formatTime(metrics.last_file_check), "meta scan-time");
   if (metrics.last_file_check) lastCheck.title = metrics.last_file_check;
-  root.append(grid, lastCheck);
+  root.append(grid, lastCheck, recapturePanel());
   if (issues.length) root.append(issuePanel(issues));
   root.append(updateActivityPanel(updates));
   const primary = element("div", null, "dashboard-columns");
@@ -1078,6 +1079,82 @@ function appendMatches(node, parts) {
   for (const part of parts) node.append(part.match ? element("mark", part.text) : part.text);
 }
 
+function recapturePanel() {
+  const section = panel("Chromeで再取得するKB");
+  const content = element("div");
+  const refresh = element("button", "一覧を更新");
+  const update = async () => {
+    refresh.disabled = true;
+    try {
+      const {items} = await api("recapture");
+      content.replaceChildren(listing(items, item => {
+        const row = element("span");
+        const source = sourceLink(item.url);
+        if (source) source.textContent = "Chromeで原文を開く";
+        row.append(articleLink(item.article_number, "KB " + item.article_number + " · " + item.title));
+        if (source) row.append(" · ", source);
+        return row;
+      }, "再取得待ちのKBはありません。"));
+    } catch (error) {
+      content.textContent = error.message;
+    } finally {
+      refresh.disabled = false;
+    }
+  };
+  refresh.addEventListener("click", update);
+  section.append(element("p", "原文を開くと、本文取得モードのChrome拡張が取り込みます。", "meta"),
+    content, refresh);
+  void update();
+  return section;
+}
+
+function recaptureControl(number) {
+  const container = element("div", null, "recapture-control");
+  const open = element("button", "再取得");
+  const form = element("form");
+  form.hidden = true;
+  const token = field(form, "token", "共有キューのトークン", new URLSearchParams());
+  token.type = "password";
+  token.required = true;
+  token.autocomplete = "off";
+  const submit = element("button", "再取得を依頼");
+  const status = element("p", null, "meta");
+  status.setAttribute("role", "status");
+  form.append(submit);
+  open.addEventListener("click", () => {
+    form.hidden = !form.hidden;
+    if (!form.hidden) {
+      token.value = recaptureToken;
+      (token.value ? submit : token).focus();
+    }
+  });
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    submit.disabled = true;
+    try {
+      const response = await fetch("/api/v1/recapture", {
+        method: "POST",
+        headers: {"Content-Type": "application/json", Authorization: "Bearer " + token.value.trim()},
+        body: JSON.stringify({number}),
+      });
+      if (response.status === 401) throw new Error("共有キューのトークンを確認してください。");
+      if (response.status === 404) throw new Error("共有キューの設定を確認してください。");
+      if (!response.ok) throw new Error("再取得を依頼できませんでした。");
+      recaptureToken = token.value.trim();
+      token.value = "";
+      form.hidden = true;
+      status.textContent = "再取得待ちに追加しました。Chromeで記事の原文を開いてください。";
+      open.focus();
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      submit.disabled = false;
+    }
+  });
+  container.append(open, form, status);
+  return container;
+}
+
 function sourceLink(url) {
   try {
     const target = new URL(url);
@@ -1108,6 +1185,7 @@ async function articleScreen(root, params, signal) {
     element("h1", version.title));
   const source = sourceLink(version.url);
   if (source) heading.append(source);
+  heading.append(recaptureControl(number));
   heading.append(element("p", (data.products.join(" / ") || "製品記載なし") +
     " · KB更新 " + (dates.updated_raw || "不明") +
     " · 取得 " + (dates.fetched_at || "不明"), "meta"));

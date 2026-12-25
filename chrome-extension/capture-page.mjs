@@ -32,9 +32,15 @@ export async function readArticlePage(expected, bodySelector, productsSelector, 
       return {code: "invalid_container", matches: count};
     }
     if (root && rendered(root)) {
-      const titleNode = [...root.querySelectorAll("h1")].find(rendered) ||
-        [...document.querySelectorAll("h1")].find(rendered);
-      const title = (titleNode?.innerText || document.title).trim();
+      const validTitle = value => value && !/^(?:(?:wolken|walken)\s*(?:[|–—-]\s*support)?|support|loading[. …]*|読み込み中[. …]*)$/i.test(value);
+      const cleanTitle = value => (value || "").trim()
+        .replace(/\s+[|–—]\s*(?:wolken|walken)(?:\s*[|–—-]\s*support)?$/i, "").trim();
+      const titleNode = [...(root.closest(".article-section") || root).querySelectorAll("h2.article_detail, h1.article_detail"),
+        ...root.querySelectorAll("h1"), ...(root.closest("article, main")?.querySelectorAll("h1") || [])]
+        .find(node => rendered(node) && !node.closest(excluded) && validTitle(cleanTitle(node.innerText)));
+      const title = [titleNode?.innerText,
+        document.querySelector('meta[property="og:title"]')?.content,
+        document.title].map(cleanTitle).find(validTitle) || "";
       const lines = [];
       let line = "";
       const newline = () => {
@@ -72,7 +78,7 @@ export async function readArticlePage(expected, bodySelector, productsSelector, 
         return {code: "ok", matches: count, characters: body.length, productCount: products.length,
           article: {title, body, products: products.length ? products : null}};
       }
-      result = {code: "empty_body", matches: count, characters: body.length};
+      result = {code: title ? "empty_body" : "missing_title", matches: count, characters: body.length};
     } else if (root) {
       result = {code: "hidden_body", matches: count};
     }

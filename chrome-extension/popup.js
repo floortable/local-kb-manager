@@ -3,6 +3,7 @@ import {states} from "./icons.mjs";
 const number = document.querySelector("#number");
 const status = document.querySelector("#status");
 const detail = document.querySelector("#detail");
+const recapture = document.querySelector("#recapture");
 const refresh = document.querySelector("#refresh");
 const {config} = await chrome.storage.local.get("config");
 const [tab] = await chrome.tabs.query({active: true, currentWindow: true});
@@ -22,6 +23,8 @@ function display(value) {
   number.textContent = value?.number ? "KB " + value.number : "Local KB Queue";
   status.textContent = states[value?.state]?.label || "照会中";
   detail.textContent = value?.detail || "";
+  recapture.hidden = config?.captureMode !== "body" || !value?.number;
+  recapture.disabled = value?.state === "checking";
 }
 
 if (tab?.id == null) {
@@ -57,6 +60,13 @@ if (tab?.id == null) {
     }
   });
   refresh.addEventListener("click", refreshStatus);
+  recapture.addEventListener("click", () => {
+    recapture.disabled = true;
+    void chrome.runtime.sendMessage({type: "recapture", tabId: tab.id}).catch(() => {
+      recapture.disabled = false;
+      detail.textContent = "再取得を開始できませんでした";
+    });
+  });
   refreshStatus();
 }
 document.querySelector("#settings").addEventListener("click", () => chrome.runtime.openOptionsPage());

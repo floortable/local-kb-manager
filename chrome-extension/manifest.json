@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Local KB Queue",
   "description": "Check, queue, or capture articles from configured sites into Local KB.",
-  "version": "2.1.1",
+  "version": "2.1.2",
   "permissions": ["storage", "nativeMessaging", "scripting"],
   "optional_host_permissions": ["http://*/*", "https://*/*"],
   "background": {"service_worker": "background.js", "type": "module"},

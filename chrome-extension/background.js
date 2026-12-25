@@ -80,6 +80,7 @@ async function capturePage(tabId, address, config, debug) {
     invalid_container: "ページ全体ではなく記事本文の要素を指定してください",
     invalid_selector: "CSSセレクターの書式を確認してください",
     login_form: "ログインを完了してから記事を開き直してください",
+    missing_title: "記事の見出しを取得できませんでした",
     too_large: "タイトルまたは本文が送信上限を超えています",
   };
   throw new Error(messages[code] || "記事本文が見つかりません。本文のCSSセレクターを確認してください");
@@ -107,7 +108,7 @@ async function readPageUpdate(tabId, address, selector) {
   return injection?.result ?? null;
 }
 
-async function check(tabId, address) {
+async function check(tabId, address, recapture = false) {
   const generation = Symbol();
   checkGeneration.set(tabId, generation);
   if (!address || !/^https?:\/\//i.test(address)) {
@@ -149,13 +150,14 @@ async function check(tabId, address) {
     if (data.imported && config.updatedSelector) {
       phase = "update";
       pageUpdated = await readPageUpdate(tabId, address, config.updatedSelector);
-      state = pageUpdated ? (await lookup(config.server, number, pageUpdated)).status : "update_unknown";
+      state = data.recapture_requested ? "update_queued" : pageUpdated ? (await lookup(config.server, number, pageUpdated)).status : "update_unknown";
       debug("update", {found: Boolean(pageUpdated), status: state});
     }
     if (checkGeneration.get(tabId) !== generation) return;
     const needsArticle = state === "missing" || state === "update_available";
-    if (config.autoQueue !== false && config.captureMode === "body" &&
-        (needsArticle || state === "queued" || state === "update_queued")) {
+    if (config.captureMode === "body" &&
+        (recapture || ((config.autoQueue !== false || data.recapture_requested) &&
+          (needsArticle || state === "queued" || state === "update_queued")))) {
       phase = "extract";
       if (!config.bodySelector || !config.queueToken) {
         throw new Error("本文のCSSセレクターと共有キューのトークンを設定してください");
@@ -220,9 +222,9 @@ chrome.tabs.onActivated.addListener(({tabId}) => {
   void chrome.tabs.get(tabId).then(tab => check(tabId, tab.url)).catch(() => {});
 });
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
-  if (sender.url !== chrome.runtime.getURL("popup.html") || message?.type !== "refresh" ||
+  if (sender.url !== chrome.runtime.getURL("popup.html") || !["refresh", "recapture"].includes(message?.type) ||
       !Number.isInteger(message.tabId)) return;
-  void chrome.tabs.get(message.tabId).then(tab => check(tab.id, tab.url)).catch(() => {});
+  void chrome.tabs.get(message.tabId).then(tab => check(tab.id, tab.url, message.type === "recapture")).catch(() => {});
   respond({ok: true});
 });
 chrome.tabs.onRemoved.addListener(id => {

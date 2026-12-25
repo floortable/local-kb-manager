@@ -28,6 +28,7 @@ class ImportTest(unittest.TestCase):
         self.db.executescript((ROOT / "backend/vki/005.sql").read_text())
         self.db.executescript((ROOT / "backend/vki/006.sql").read_text())
         self.db.executescript((ROOT / "backend/vki/012.sql").read_text())
+        self.db.executescript((ROOT / "backend/vki/013.sql").read_text())
         self.addCleanup(self.db.close)
 
     def count(self, table):
@@ -45,7 +46,16 @@ class ImportTest(unittest.TestCase):
         revised = {**request, "body": "Issue/Introduction\nCurrent article revision\nResolution\nExample action",
                    "products": None,
                    "nickname": "別の表示名", "updated_at": "2026-01-02T10:00:00Z"}
+        self.db.execute("""
+            INSERT INTO recapture_requests(article_id, requested_at)
+            SELECT id, '2026-01-02T00:00:00Z' FROM articles WHERE article_number='101'
+        """)
+        self.db.commit()
+        with self.assertRaises(ValueError):
+            capture_article(self.db, {**revised, "title": "walken | Support"}, peer, None)
+        self.assertEqual(self.count("recapture_requests"), 1)
         self.assertEqual(capture_article(self.db, revised, peer, None), "updated")
+        self.assertEqual(self.count("recapture_requests"), 0)
         self.assertEqual(capture_article(self.db, request, peer, None), "stale")
         self.assertEqual(capture_article(self.db, {**request, "updated_at": None}, peer, None),
                          "unverified_update")

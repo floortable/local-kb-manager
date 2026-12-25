@@ -1,5 +1,6 @@
 """Validate a browser capture and save it through the regular KB importer."""
 import json
+import re
 from urllib.parse import urlsplit
 
 from .importer import ingest, now, prepare, validate
@@ -22,6 +23,8 @@ def capture_article(db, request, peer, zone):
     for value, limit in ((title, 1024), (body, 500_000), (url, 4096)):
         if not isinstance(value, str) or not value.strip() or len(value) > limit:
             raise ValueError("Invalid capture field")
+    if re.fullmatch(r"(?:wolken|walken)\s*(?:[|–—-]\s*support)?|support", title.strip(), re.I):
+        raise ValueError("Expected the KB article title")
     source = urlsplit(url)
     if (source.scheme not in {"http", "https"} or not source.hostname or source.username is not None
             or source.password is not None or any(ord(char) <= 32 or ord(char) == 127 for char in url)):
@@ -70,5 +73,10 @@ def capture_article(db, request, peer, zone):
             _, raw_hash = prepare(raw)
             outcome = ingest(db, "chrome-extension", raw, record, raw_hash, zone)
             status = {"content": "updated", "metadata": "updated", "duplicate": "unchanged"}.get(outcome, outcome)
+        db.execute("""
+            DELETE FROM recapture_requests WHERE article_id=(
+                SELECT id FROM articles WHERE article_number=?
+            )
+        """, (number,))
         record_notice(db, number, received, peer, installation, extension_version, "capture_" + status, nickname)
         return status

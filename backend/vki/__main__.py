@@ -31,7 +31,7 @@ from .sources import client_nickname, origin_metadata, recent_sources, record_no
 from .views import article, inventory, overview
 
 DB = Path(os.environ.get("VKI_DB", "data/database/vki.sqlite3"))
-SCHEMA = 12
+SCHEMA = 13
 STATIC = Path(__file__).with_name("static")
 ANALYSIS_ROUTE = re.compile(r"/api/v1/articles/([0-9]{1,32})/(analysis-kit|analysis(?:/review)?)")
 CATEGORY_ROUTE = "/api/v1/analysis/categories"
@@ -174,12 +174,13 @@ class HealthHandler(BaseHTTPRequestHandler):
             self.send_response(204)
             self.end_headers()
             return
+        recapture = path == "/api/v1/recapture"
         source_admin = self.path == "/api/v1/sources/nickname"
         capture = self.path == "/api/v1/extension/capture"
         token = os.environ.get("VKI_SOURCE_ADMIN_TOKEN" if source_admin else "VKI_SHARED_QUEUE_TOKEN", "")
         code, result = 404, {"error": "not_found"}
         self.close_connection = True
-        if (self.path == "/api/v1/queue" or source_admin or capture) and token:
+        if (self.path == "/api/v1/queue" or source_admin or capture or recapture) and token:
             if not self.authorized(token):
                 code, result = 401, {"error": "unauthorized"}
             else:
@@ -190,7 +191,23 @@ class HealthHandler(BaseHTTPRequestHandler):
                     self.connection.settimeout(5)
                     request = json.loads(self.rfile.read(length))
                     with closing(connect()) as db:
-                        if source_admin:
+                        if recapture:
+                            number = request["number"]
+                            if not isinstance(number, str) or not re.fullmatch(r"[0-9]{1,32}", number):
+                                raise ValueError("Invalid KB number")
+                            with db:
+                                db.execute("""
+                                    INSERT OR IGNORE INTO recapture_requests(article_id, requested_at)
+                                    SELECT id, ? FROM articles
+                                    WHERE article_number=? AND current_version_id IS NOT NULL
+                                """, (now(), number))
+                                exists = db.execute("""
+                                    SELECT 1 FROM recapture_requests r JOIN articles a ON a.id=r.article_id
+                                    WHERE a.article_number=?
+                                """, (number,)).fetchone()
+                            code, result = ((200, {"status": "update_queued"}) if exists else
+                                            (404, {"error": "not_found"}))
+                        elif source_admin:
                             save_nickname(db, request["ip"], request["nickname"])
                             code, result = 200, {"status": "saved"}
                         else:
@@ -281,7 +298,7 @@ class HealthHandler(BaseHTTPRequestHandler):
                     code, body = 400, b'{"error":"invalid_parameters"}'
                 except sqlite3.Error:
                     code, body = 503, b'{"error":"unavailable"}'
-        elif path in {"/api/v1/search", "/api/v1/overview", "/api/v1/inventory"} or article_path:
+        elif path in {"/api/v1/search", "/api/v1/overview", "/api/v1/inventory", "/api/v1/recapture"} or article_path:
             try:
                 values = parse_qs(route.query, max_num_fields=128 if path == "/api/v1/search" else 16)
                 params = {key: entries[-1] for key, entries in values.items()}
@@ -296,6 +313,13 @@ class HealthHandler(BaseHTTPRequestHandler):
                             result = article(db, article_path[1], params.get("version"))
                         elif path == "/api/v1/overview":
                             result = overview(db, DB.with_name("pending-kb.txt"))
+                        elif path == "/api/v1/recapture":
+                            result = {"items": [dict(row) for row in db.execute("""
+                                SELECT a.article_number, v.title, v.url, r.requested_at
+                                FROM recapture_requests r JOIN articles a ON a.id=r.article_id
+                                JOIN article_versions v ON v.id=a.current_version_id
+                                ORDER BY r.requested_at DESC, a.article_number
+                            """)]}
                         elif path == "/api/v1/inventory":
                             source_updated = params.pop("source_updated", None)
                             if source_updated is not None and not params.get("number"):
@@ -308,6 +332,12 @@ class HealthHandler(BaseHTTPRequestHandler):
                                     db, DB.with_name("pending-kb.txt"), result["article_number"],
                                     result["item"], source_updated, zone,
                                 )
+                                result["recapture_requested"] = bool(db.execute("""
+                                    SELECT 1 FROM recapture_requests r JOIN articles a ON a.id=r.article_id
+                                    WHERE a.article_number=?
+                                """, (result["article_number"],)).fetchone())
+                                if result["recapture_requested"]:
+                                    result["status"] = "update_queued"
                 code, body = ((200, json.dumps(result).encode()) if result is not None
                               else (404, b'{"error":"not_found"}'))
             except SearchCancelled:
