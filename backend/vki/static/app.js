@@ -12,6 +12,16 @@ const importErrors = {
   unreadable_file: "ファイルを読み取れません",
 };
 let navigation = 0;
+let workspaceLifetime;
+const searchClient = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+  byte => byte.toString(16).padStart(2, "0")).join("");
+let searchSequence = 0;
+
+function invalidateSearch(notify) {
+  const query = new URLSearchParams({search_client: searchClient, search_sequence: ++searchSequence});
+  if (!notify) return;
+  void fetch("/api/v1/search/cancel?" + query, {method: "POST", keepalive: true}).catch(() => {});
+}
 let lastHome = "#overview";
 
 function element(tag, text, className) {
@@ -63,6 +73,7 @@ async function overviewScreen(root, params) {
   lastHome = "#overview" + (params.size ? "?" + params : "");
   const home = element("div", null, "home-content");
   const overview = api("overview");
+  root.classList.add("knowledge-workspace");
   searchScreen(root, params, home, overview);
   root.append(home);
   homeContents(home, await overview);
@@ -703,8 +714,8 @@ function searchScreen(root, params, home, overview) {
   const modeLabels = {hybrid: "キーワード＋意味検索", auto: "キーワード／KB番号", kb_id: "KB番号", fulltext: "全文", substring: "部分一致"};
   const mode = field(displayFields, "mode", "検索方式", params, modeLabels);
   if (!params.has("mode") || !mode.value) mode.value = "hybrid";
-  const limit = field(displayFields, "limit", "1ページの表示件数", params, {25: "25件", 50: "50件", 100: "100件"});
-  limit.value = params.get("limit") || "50";
+  const limit = field(displayFields, "limit", "1ページの表示件数", params, {20: "20件", 25: "25件", 50: "50件", 100: "100件"});
+  limit.value = params.get("limit") || "20";
   display.append(displayFields);
   groups.append(dates, attachments, display);
   filters.append(picker.wrapper, groups);
@@ -770,9 +781,81 @@ function searchScreen(root, params, home, overview) {
   status.append(progress, statusText);
   const results = element("section");
   results.setAttribute("aria-label", "検索結果");
-  root.append(form, status, results);
+  const workspace = element("div", null, "knowledge-columns");
+  const list = element("div", null, "knowledge-list");
+  const preview = element("aside", null, "knowledge-preview");
+  preview.setAttribute("aria-label", "記事プレビュー");
+  preview.hidden = true;
+  list.append(status, results);
+  workspace.append(list, preview);
+  root.append(form, workspace);
+  let selectedLink;
+  let previewRequest;
+  function closePreview(restoreFocus = true) {
+    previewRequest?.abort();
+    preview.hidden = true;
+    preview.replaceChildren();
+    selectedLink?.removeAttribute("aria-current");
+    if (restoreFocus) selectedLink?.focus();
+    selectedLink = null;
+  }
+  results.addEventListener("click", async event => {
+    const target = event.target.closest("h2 a");
+    if (!target || !matchMedia("(min-width: 960px)").matches ||
+        event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+    event.preventDefault();
+    closePreview(false);
+    selectedLink = target;
+    target.setAttribute("aria-current", "true");
+    previewRequest = new AbortController();
+    const {signal} = previewRequest;
+    const close = element("button", "閉じる");
+    close.addEventListener("click", () => closePreview());
+    const actions = element("div", null, "preview-actions");
+    actions.append(close, link("単独で開く", target.getAttribute("href")));
+    const content = element("div");
+    preview.append(actions, content);
+    preview.hidden = false;
+    content.setAttribute("aria-busy", "true");
+    try {
+      await articleScreen(content, new URLSearchParams(target.hash.split("?")[1]), signal);
+    } catch (error) {
+      if (!signal.aborted) content.append(element("p", error.message, "error"));
+    } finally {
+      content.removeAttribute("aria-busy");
+    }
+  });
+  root.addEventListener("keydown", event => {
+    if (event.key === "Escape" && !preview.hidden) closePreview();
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      const links = [...results.querySelectorAll("h2 a")];
+      const index = links.indexOf(document.activeElement);
+      if (index < 0) return;
+      event.preventDefault();
+      links[index + (event.key === "ArrowDown" ? 1 : -1)]?.focus();
+    }
+  });
+  const apply = element("button", "統合結果を表示");
+  apply.hidden = true;
+  status.append(apply);
+  let interacted = false;
+  results.addEventListener("focusin", () => { interacted = true; });
+  window.addEventListener("scroll", () => {
+    if (root.isConnected && !results.hidden) interacted = true;
+  }, {signal: workspaceLifetime.signal});
   let pending;
+  workspaceLifetime.signal.addEventListener("abort", () => {
+    cancelPendingSearch();
+    previewRequest?.abort();
+    clearTimeout(timer);
+  });
   let timer;
+  function cancelPendingSearch() {
+    const active = pending && !pending.signal.aborted;
+    pending?.abort();
+    pending = null;
+    invalidateSearch(active);
+  }
   let composing = false;
   const formQuery = () => {
     const query = new URLSearchParams(params);
@@ -780,7 +863,7 @@ function searchScreen(root, params, home, overview) {
     query.delete("product");
     for (const product of picker.selected) query.append("product", product);
     for (const [name, value] of new FormData(form)) {
-      const isDefault = (name === "mode" && value === "hybrid") || (name === "limit" && value === "50");
+      const isDefault = (name === "mode" && value === "hybrid") || (name === "limit" && value === "20");
       if (value.trim() && !isDefault) query.set(name, value);
       else query.delete(name);
     }
@@ -789,11 +872,15 @@ function searchScreen(root, params, home, overview) {
   async function update(query) {
     if (!root.isConnected) return;
     const text = query.get("q")?.trim() || "";
+    apply.hidden = true;
+    interacted = false;
     const hasQuery = text || selectedFilters(query).length ||
       ["fetched_from", "fetched_to", "updated_from", "updated_to"].some(key => query.has(key));
     home.hidden = Boolean(hasQuery);
     status.hidden = results.hidden = !hasQuery;
+    root.classList.toggle("has-search-results", Boolean(hasQuery));
     if (!hasQuery) {
+      closePreview(false);
       results.replaceChildren();
       results.removeAttribute("aria-busy");
       return;
@@ -805,6 +892,9 @@ function searchScreen(root, params, home, overview) {
     const request = new URLSearchParams(query);
     request.set("mode", useHybrid ? "auto" : searchMode);
     request.set("prefix", "1");
+    request.set("search_client", searchClient);
+    request.set("search_sequence", String(searchSequence));
+    request.set("limit", query.get("limit") || "20");
     const isCurrent = () => !signal.aborted && root.isConnected;
     const countText = result => "全 " + result.total_items.toLocaleString("ja-JP") +
       " 件・全 " + result.total_pages.toLocaleString("ja-JP") + " ページ" +
@@ -817,11 +907,13 @@ function searchScreen(root, params, home, overview) {
           query.get("updated_date_from") > query.get("updated_date_to")) {
         throw new Error("KB更新日の終了日を開始日以降にしてください。");
       }
+      const started = performance.now();
       const keyword = await api("search?" + request, signal);
       if (!isCurrent()) return;
       const enrich = useHybrid && keyword.semantic_enabled && text && !/^(?:KB\s*)?[0-9]{1,32}$/i.test(text);
       const requestedPage = Number(query.get("page") || "1");
       renderResults(results, query, keyword, {provisional: enrich, requestedPage});
+      results.inert = false;
       statusText.textContent = countText(keyword);
       results.removeAttribute("aria-busy");
       if (!enrich) return;
@@ -829,27 +921,59 @@ function searchScreen(root, params, home, overview) {
       statusText.textContent = "キーワード " + keyword.total_items.toLocaleString("ja-JP") +
         " 件 · 意味が近いKBを検索中…";
       request.set("mode", "hybrid");
-      await new Promise(resolve => setTimeout(resolve, 250));
+      await new Promise(resolve => setTimeout(resolve, Math.max(0, 50 - (performance.now() - started))));
       if (!isCurrent()) return;
+      const semanticRequest = new AbortController();
+      const cancelSemantic = () => semanticRequest.abort();
+      signal.addEventListener("abort", cancelSemantic, {once: true});
+      const deadline = setTimeout(cancelSemantic, 1500);
       try {
-        const merged = await api("search?" + request, signal);
+        const merged = await api("search?" + request, semanticRequest.signal);
         if (!isCurrent()) return;
         if (merged.semantic_status === "active") {
-          renderResults(results, query, merged);
-          statusText.textContent = countText(merged);
+          const show = () => {
+            if (!isCurrent()) return;
+            const selected = selectedLink?.getAttribute("href");
+            renderResults(results, query, merged);
+            selectedLink = [...results.querySelectorAll("h2 a")].find(a => a.getAttribute("href") === selected);
+            selectedLink?.setAttribute("aria-current", "true");
+            statusText.textContent = "統合 · " + countText(merged);
+            apply.hidden = true;
+          };
+          if (interacted || results.matches(":hover") || !preview.hidden) {
+            apply.textContent = `統合結果 ${merged.total_items.toLocaleString("ja-JP")}件を表示`;
+            apply.onclick = () => {
+              show();
+              (selectedLink || results.querySelector("h2 a") || input).focus({preventScroll: true});
+            };
+            apply.hidden = false;
+            statusText.textContent = "語句 · " + countText(keyword);
+          } else show();
           return;
         }
       } catch {
         if (!isCurrent()) return;
+      } finally {
+        clearTimeout(deadline);
+        signal.removeEventListener("abort", cancelSemantic);
       }
-      renderResults(results, query, keyword);
+      if (!interacted && !results.matches(":hover") && preview.hidden) {
+        renderResults(results, query, keyword);
+      }
       statusText.textContent = countText(keyword) + " · キーワード検索結果を表示中";
+      apply.textContent = "意味検索を再試行";
+      apply.onclick = () => {
+        cancelPendingSearch();
+        void update(query);
+      };
+      apply.hidden = false;
     } catch (error) {
       if (!isCurrent()) return;
       results.replaceChildren();
       statusText.textContent = error.message;
     } finally {
       if (isCurrent()) {
+        pending = null;
         progress.hidden = true;
         results.removeAttribute("aria-busy");
       }
@@ -857,7 +981,9 @@ function searchScreen(root, params, home, overview) {
   }
   function schedule(delay) {
     clearTimeout(timer);
-    pending?.abort();
+    cancelPendingSearch();
+    results.inert = true;
+    apply.hidden = true;
     progress.hidden = true;
     const query = formQuery();
     updateSummary(query);
@@ -869,7 +995,9 @@ function searchScreen(root, params, home, overview) {
     if (picker.wrapper.contains(event.target)) return;
     composing = true;
     clearTimeout(timer);
-    pending?.abort();
+    cancelPendingSearch();
+    results.inert = true;
+    apply.hidden = true;
     progress.hidden = true;
     if (!status.hidden) statusText.textContent = "入力中…";
   });
@@ -901,7 +1029,12 @@ function renderResults(root, params, {items, page, has_more: hasMore, total_page
     const card = element("article", null, "panel search-result");
     card.append(element("div", "KB " + item.article_number, "kb-id"));
     const title = element("h2");
-    const titleLink = articleLink(item.article_number, item.title);
+    const match = item.body_match?.length || item.title_match?.length;
+    if (match || item.semantic_excerpt) {
+      card.append(element("span", match && item.semantic_excerpt ? "語句＋意味" :
+        match ? "語句一致" : "意味が近い", "match-label"));
+    }
+    const titleLink = articleLink(item.article_number, item.title, item.version_id);
     if (item.title_match?.length) {
       titleLink.replaceChildren();
       appendMatches(titleLink, item.title_match);
@@ -910,7 +1043,7 @@ function renderResults(root, params, {items, page, has_more: hasMore, total_page
     card.append(title);
     const excerpt = item.body_match || [];
     const excerptText = excerpt.map(part => part.text).join("").replace(/\s+/g, " ").trim();
-    if (item.summary && item.summary !== excerptText) {
+    if (item.summary && !excerptText && !item.semantic_excerpt) {
       card.append(element("p", item.summary, "result-summary"));
     }
     if (excerpt.length) {
@@ -935,7 +1068,7 @@ function renderResults(root, params, {items, page, has_more: hasMore, total_page
   if (page > 1) controls.append(pageLink("前へ", page - 1));
   controls.append(element("span", page + " / " + totalPages + " ページ"));
   if (hasMore) controls.append(pageLink("次へ", page + 1));
-  if (totalPages && !provisional) root.append(controls);
+  if (totalPages) root.append(controls);
   if (focus) {
     [...root.querySelectorAll("a")].find(item => item.getAttribute("href") === focus)?.focus({preventScroll: true});
   }
@@ -960,11 +1093,12 @@ function sourceLink(url) {
   return null;
 }
 
-async function articleScreen(root, params) {
+async function articleScreen(root, params, signal) {
   const number = params.get("number") || "";
   const versionId = params.get("version");
   const data = await api("articles/" + encodeURIComponent(number) +
-    (versionId ? "?" + new URLSearchParams({version: versionId}) : ""));
+    (versionId ? "?" + new URLSearchParams({version: versionId}) : ""), signal);
+  if (signal?.aborted) return;
   const {version, fetch: dates} = data;
   const back = link("← " + (lastHome.includes("?") ? "検索結果に戻る" : "トップページに戻る"), lastHome);
   back.classList.add("back-link");
@@ -977,7 +1111,8 @@ async function articleScreen(root, params) {
   heading.append(element("p", (data.products.join(" / ") || "製品記載なし") +
     " · KB更新 " + (dates.updated_raw || "不明") +
     " · 取得 " + (dates.fetched_at || "不明"), "meta"));
-  root.append(back, heading);
+  if (!signal) root.append(back);
+  root.append(heading);
   const body = panel("本文");
   for (const section of data.sections) {
     if (section.heading) body.append(element("h3", section.heading));
@@ -1015,7 +1150,23 @@ async function articleScreen(root, params) {
   }, "変更履歴はありません。"));
   const analysis = element("details", null, "panel analysis-panel");
   analysis.append(element("summary", "AI分析"));
-  root.append(versions, body, analysis, attachments, history);
+  if (signal) {
+    const tabs = element("div", null, "preview-tabs");
+    tabs.setAttribute("aria-label", "表示内容");
+    const sections = [["本文", body], ["AI分析", analysis], ["変更履歴", history], ["添付", attachments], ["保存済みの版", versions]];
+    for (const [label, section] of sections) {
+      const tab = element("button", label);
+      tab.setAttribute("aria-pressed", String(section === body));
+      section.hidden = section !== body;
+      tab.addEventListener("click", () => {
+        for (const [, item] of sections) item.hidden = item !== section;
+        for (const button of tabs.children) button.setAttribute("aria-pressed", String(button === tab));
+        if (section === analysis) analysis.open = true;
+      });
+      tabs.append(tab);
+    }
+    root.append(tabs, ...sections.map(([, section]) => section));
+  } else root.append(versions, body, analysis, attachments, history);
   analysis.addEventListener("toggle", () => {
     if (!analysis.open || analysis.dataset.loaded) return;
     analysis.dataset.loaded = "true";
@@ -1025,6 +1176,8 @@ async function articleScreen(root, params) {
 }
 
 async function render() {
+  workspaceLifetime?.abort();
+  workspaceLifetime = new AbortController();
   const generation = ++navigation;
   const [screen, query] = location.hash.slice(1).split("?", 2);
   const root = element("div");
@@ -1041,5 +1194,15 @@ async function render() {
   }
 }
 
+window.addEventListener("keydown", event => {
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+    const search = view.querySelector(".kb-search input[name=q]");
+    if (search) {
+      event.preventDefault();
+      search.focus();
+      search.select();
+    }
+  }
+});
 window.addEventListener("hashchange", render);
 render();

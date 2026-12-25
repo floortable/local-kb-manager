@@ -112,7 +112,7 @@ def semantic_candidates(db, matching, args, similarity):
     db.create_function("embedding_similarity", 1, similarity, deterministic=True)
     return db.execute(f"""
         WITH scores AS MATERIALIZED (
-            SELECT d.version_id, p.excerpt, p.position,
+            SELECT d.version_id, p.document_id, p.position,
                    embedding_similarity(p.vector) AS score
             FROM search_passages p JOIN search_documents d ON d.id=p.document_id
             JOIN (SELECT v.id {matching}) filtered ON filtered.id=d.version_id
@@ -123,14 +123,21 @@ def semantic_candidates(db, matching, args, similarity):
             ) AS passage_rank
             FROM scores WHERE score>=?
         )
-        SELECT version_id, excerpt FROM best WHERE passage_rank=1
-        ORDER BY score DESC, version_id DESC LIMIT 100
+        , top AS MATERIALIZED (
+            SELECT version_id, document_id, position, score
+            FROM best WHERE passage_rank=1
+            ORDER BY score DESC, version_id DESC LIMIT 100
+        )
+        SELECT top.version_id, p.excerpt
+        FROM top JOIN search_passages p
+          ON p.document_id=top.document_id AND p.position=top.position
+        ORDER BY top.score DESC, top.version_id DESC
     """, (*args, SOURCE_KIND, SOURCE_REVISION, EMBEDDING_REVISION, MIN_SIMILARITY)).fetchall()
 
 
 def search(db, q="", mode="auto", product="", fetched_from="", fetched_to="",
            updated_from="", updated_to="", attachment_state="", filename="", page="1", limit="50",
-           prefix="0", updated_date_from="", updated_date_to=""):
+           prefix="0", updated_date_from="", updated_date_to="", *, semantic_cache=None):
     if mode not in {"auto", "kb_id", "fulltext", "substring", "hybrid"}:
         raise ValueError("Unknown mode")
     if prefix not in {"0", "1"}:
@@ -244,7 +251,10 @@ def search(db, q="", mode="auto", product="", fetched_from="", fetched_to="",
     cte, cte_args = "", ()
     approximate = False
     if mode == "hybrid":
-        candidates = semantic_candidates(db, matching, args, similarity)
+        def compare_passages():
+            return [tuple(row) for row in semantic_candidates(db, matching, args, similarity)]
+
+        candidates = semantic_cache(compare_passages) if semantic_cache else compare_passages()
         keyword_query = " AND ".join(parts)
         any_keyword = "SELECT 1 " + matching + """
             AND a.id IN (SELECT rowid FROM article_fts WHERE article_fts MATCH ?) LIMIT 1
@@ -257,9 +267,7 @@ def search(db, q="", mode="auto", product="", fetched_from="", fetched_to="",
         cte = f"""
             WITH eligible AS MATERIALIZED (SELECT a.id AS article_id, v.id AS version_id {matching}),
             keyword AS MATERIALIZED (
-                SELECT e.version_id, bm25(article_fts) AS score,
-                       snippet(article_fts, 1, ?, ?, ' … ', 26) AS body_hit,
-                       highlight(article_fts, 0, ?, ?) AS title_hit
+                SELECT e.version_id, bm25(article_fts) AS score
                 FROM article_fts JOIN eligible e ON e.article_id=article_fts.rowid
                 WHERE article_fts MATCH ?
             ), lexical AS (
@@ -272,7 +280,7 @@ def search(db, q="", mode="auto", product="", fetched_from="", fetched_to="",
                 SELECT version_id FROM lexical UNION SELECT version_id FROM semantic
             )
         """
-        cte_args = (*args, start, end, start, end, keyword_query,
+        cte_args = (*args, keyword_query,
                     json.dumps(list(map(tuple, candidates))))
         matching = """
             FROM hits h JOIN article_versions v ON v.id=h.version_id
@@ -300,7 +308,7 @@ def search(db, q="", mode="auto", product="", fetched_from="", fetched_to="",
     elif q and mode == "substring":
         literal_body = "v.body_text"
     elif mode == "hybrid":
-        body_hit, title_hit, semantic_excerpt = "l.body_hit", "l.title_hit", "s.excerpt"
+        semantic_excerpt = "s.excerpt"
     rows = db.execute(
         cte + "SELECT a.article_number, v.public_id AS version_id, v.title, v.url, "
         "f.fetched_at, f.updated_at, f.updated_raw, v.attachment_state, "
@@ -314,6 +322,22 @@ def search(db, q="", mode="auto", product="", fetched_from="", fetched_to="",
         + matching + f" ORDER BY {order} LIMIT ? OFFSET ?",
         (*cte_args, *select_args, *args, *order_args, limit, (page - 1) * limit),
     )
+    rows = rows.fetchall()
+    hybrid_excerpts = {}
+    if mode == "hybrid" and rows:
+        numbers = [row["article_number"] for row in rows]
+        placeholders = ",".join("?" for _ in numbers)
+        hybrid_excerpts = {
+            row["article_number"]: (row["body_hit"], row["title_hit"])
+            for row in db.execute(f"""
+                SELECT a.article_number,
+                       snippet(article_fts, 1, ?, ?, ' … ', 26) AS body_hit,
+                       highlight(article_fts, 0, ?, ?) AS title_hit
+                FROM articles a
+                JOIN article_fts ON article_fts.rowid=a.id
+                WHERE a.article_number IN ({placeholders}) AND article_fts MATCH ?
+            """, (start, end, start, end, *numbers, keyword_query))
+        }
     items = []
     for row in rows:
         item = dict(row)
@@ -321,6 +345,8 @@ def search(db, q="", mode="auto", product="", fetched_from="", fetched_to="",
         item["summary"] = summary if len(summary) <= 260 else summary[:259].rstrip() + "…"
         excerpt = item.pop("body_hit")
         title_excerpt = item.pop("title_hit")
+        if mode == "hybrid":
+            excerpt, title_excerpt = hybrid_excerpts.get(item["article_number"], (None, None))
         literal_text = item.pop("literal_body")
         if literal_text is not None:
             excerpt = short_literal_excerpt(literal_text, q, start, end)

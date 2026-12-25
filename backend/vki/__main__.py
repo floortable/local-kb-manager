@@ -9,6 +9,7 @@ import time
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import BoundedSemaphore
 from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
 
@@ -24,6 +25,7 @@ from .importer import now, scan
 from .queue import enqueue, prune_imported, queue_status
 from .related import queue_related
 from .search import search
+from .search_runtime import SearchCancelled, SearchRuntime
 from .semantic import watch_index
 from .sources import client_nickname, origin_metadata, recent_sources, record_notice, save_nickname
 from .views import article, inventory, overview
@@ -33,6 +35,90 @@ SCHEMA = 12
 STATIC = Path(__file__).with_name("static")
 ANALYSIS_ROUTE = re.compile(r"/api/v1/articles/([0-9]{1,32})/(analysis-kit|analysis(?:/review)?)")
 CATEGORY_ROUTE = "/api/v1/analysis/categories"
+
+
+SEMANTIC_SLOT = BoundedSemaphore(1)
+SEMANTIC_ADMISSION = BoundedSemaphore(12)
+SEARCH_RUNTIME = SearchRuntime()
+
+
+def serve_search(db, params, cancelled=None, semantic_cache=None):
+    is_cancelled = cancelled.is_set if cancelled else lambda: False
+
+    def execute(options, deadline=None):
+        def stopped():
+            return is_cancelled() or (deadline is not None and time.monotonic() >= deadline)
+
+        if is_cancelled():
+            raise SearchCancelled()
+        db.set_progress_handler(stopped, 500)
+        try:
+            result = search(db, **options, semantic_cache=semantic_cache)
+            if is_cancelled():
+                raise SearchCancelled()
+            return None if stopped() else result
+        except sqlite3.OperationalError as error:
+            if getattr(error, "sqlite_errorcode", None) != sqlite3.SQLITE_INTERRUPT:
+                raise
+            if is_cancelled():
+                raise SearchCancelled() from error
+            return None
+        finally:
+            db.set_progress_handler(None, 0)
+
+    text = params.get("q", "").strip()
+    if (params.get("mode") != "hybrid" or not text or
+            re.fullmatch(r"(?:KB\s*)?[0-9]{1,32}", text, re.IGNORECASE)):
+        return execute(params)
+    status = "busy"
+    if SEMANTIC_ADMISSION.acquire(blocking=False):
+        try:
+            wait_until = time.monotonic() + 0.35
+            while not is_cancelled() and time.monotonic() < wait_until:
+                if SEMANTIC_SLOT.acquire(timeout=0.01):
+                    try:
+                        result = execute(params, time.monotonic() + 1.2)
+                        if result is not None:
+                            return result
+                        status = "timeout"
+                    finally:
+                        SEMANTIC_SLOT.release()
+                    break
+        finally:
+            SEMANTIC_ADMISSION.release()
+    return {**execute({**params, "mode": "auto"}), "semantic_status": status}
+
+
+def search_response(params):
+    if "semantic_cache" in params:
+        raise ValueError("Invalid search parameter")
+    cancelled = SEARCH_RUNTIME.request(params)
+    generation = SEARCH_RUNTIME.generation(DB)
+    key = (generation, tuple(sorted((name, tuple(value) if isinstance(value, list) else value)
+                                    for name, value in params.items())))
+    candidates_key = (generation, "semantic", tuple(
+        (name, value) for name, value in key[1] if name not in {"page", "limit"}
+    ))
+
+    def semantic_cache(compute):
+        candidates = SEARCH_RUNTIME.lookup(candidates_key)
+        if candidates is None:
+            candidates = compute()
+            if candidates is not None and not cancelled.is_set():
+                SEARCH_RUNTIME.store(candidates_key, candidates)
+        return candidates
+
+    result = SEARCH_RUNTIME.lookup(key)
+    if result is None:
+        with closing(connect(read_only=True)) as db:
+            db.execute("BEGIN")
+            result = serve_search(db, params, cancelled, semantic_cache)
+        result["semantic_enabled"] = bool(os.environ.get("VKI_EMBEDDING_MODEL_DIR"))
+        if result.get("semantic_status") not in {"busy", "timeout", "unavailable"} and not cancelled.is_set():
+            SEARCH_RUNTIME.store(key, result)
+    if cancelled.is_set():
+        raise SearchCancelled()
+    return result
 
 
 def connect(read_only=False):
@@ -58,6 +144,11 @@ def migrate():
             db.executescript("BEGIN IMMEDIATE;\n" + sql + "\nCOMMIT;")
 
 
+class SearchHTTPServer(ThreadingHTTPServer):
+    # Search, cancellation and static requests can arrive in the same burst.
+    request_queue_size = 64
+
+
 class HealthHandler(BaseHTTPRequestHandler):
     def authorized(self, token):
         return bool(token) and hmac.compare_digest(
@@ -67,6 +158,21 @@ class HealthHandler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if ANALYSIS_ROUTE.fullmatch(path) or path == CATEGORY_ROUTE:
             self.handle_analysis(path, post=True)
+            return
+        if path == "/api/v1/search/cancel":
+            try:
+                query = parse_qs(urlsplit(self.path).query, max_num_fields=2)
+                params = {key: values[-1] for key, values in query.items()}
+                if set(params) != {"search_client", "search_sequence"}:
+                    raise ValueError("Missing search generation")
+                SEARCH_RUNTIME.request(params)
+            except SearchCancelled:
+                pass
+            except ValueError:
+                self.send_error(400)
+                return
+            self.send_response(204)
+            self.end_headers()
             return
         source_admin = self.path == "/api/v1/sources/nickname"
         capture = self.path == "/api/v1/extension/capture"
@@ -181,29 +287,31 @@ class HealthHandler(BaseHTTPRequestHandler):
                 params = {key: entries[-1] for key, entries in values.items()}
                 if path == "/api/v1/search" and len(values.get("product", [])) > 1:
                     params["product"] = values["product"]
-                with closing(connect(read_only=True)) as db:
-                    db.execute("BEGIN")
-                    if article_path:
-                        result = article(db, article_path[1], params.get("version"))
-                    elif path == "/api/v1/overview":
-                        result = overview(db, DB.with_name("pending-kb.txt"))
-                    elif path == "/api/v1/inventory":
-                        source_updated = params.pop("source_updated", None)
-                        if source_updated is not None and not params.get("number"):
-                            raise ValueError("source_updated requires a number")
-                        result = inventory(db, **params)
-                        if "article_number" in result:
-                            zone_name = os.environ.get("VKI_DISPLAY_TZ")
-                            zone = ZoneInfo(zone_name) if zone_name else None
-                            result["status"] = queue_status(
-                                db, DB.with_name("pending-kb.txt"), result["article_number"],
-                                result["item"], source_updated, zone,
-                            )
-                    else:
-                        result = search(db, **params)
-                        result["semantic_enabled"] = bool(os.environ.get("VKI_EMBEDDING_MODEL_DIR"))
+                if path == "/api/v1/search":
+                    result = search_response(params)
+                else:
+                    with closing(connect(read_only=True)) as db:
+                        db.execute("BEGIN")
+                        if article_path:
+                            result = article(db, article_path[1], params.get("version"))
+                        elif path == "/api/v1/overview":
+                            result = overview(db, DB.with_name("pending-kb.txt"))
+                        elif path == "/api/v1/inventory":
+                            source_updated = params.pop("source_updated", None)
+                            if source_updated is not None and not params.get("number"):
+                                raise ValueError("source_updated requires a number")
+                            result = inventory(db, **params)
+                            if "article_number" in result:
+                                zone_name = os.environ.get("VKI_DISPLAY_TZ")
+                                zone = ZoneInfo(zone_name) if zone_name else None
+                                result["status"] = queue_status(
+                                    db, DB.with_name("pending-kb.txt"), result["article_number"],
+                                    result["item"], source_updated, zone,
+                                )
                 code, body = ((200, json.dumps(result).encode()) if result is not None
                               else (404, b'{"error":"not_found"}'))
+            except SearchCancelled:
+                code, body = 409, b'{"status":"cancelled"}'
             except (ValueError, TypeError):
                 code, body = 400, b'{"error":"invalid_parameters"}'
             except (OSError, sqlite3.Error):
@@ -316,7 +424,7 @@ def main():
                 print(row[0])
         return
     if args.command == "serve":
-        with ThreadingHTTPServer(("0.0.0.0", 8080), HealthHandler) as server:
+        with SearchHTTPServer(("0.0.0.0", 8080), HealthHandler) as server:
             server.serve_forever()
         return
     if args.command == "index":
