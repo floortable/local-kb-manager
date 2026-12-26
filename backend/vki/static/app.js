@@ -1043,8 +1043,7 @@ function renderResults(root, params, {items, page, has_more: hasMore, total_page
     title.append(titleLink);
     card.append(title);
     const excerpt = item.body_match || [];
-    const excerptText = excerpt.map(part => part.text).join("").replace(/\s+/g, " ").trim();
-    if (item.summary && !excerptText && !item.semantic_excerpt) {
+    if (item.summary) {
       card.append(element("p", item.summary, "result-summary"));
     }
     if (excerpt.length) {

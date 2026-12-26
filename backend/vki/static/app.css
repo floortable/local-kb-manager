@@ -276,16 +276,17 @@ header { background: #141b2d; }
   box-shadow: inset 3px 0 var(--accent);
 }
 .knowledge-list .search-result h2 { font-size: 1rem; margin: .25rem 0; }
-.knowledge-list .result-context { margin: 0; padding: 0; border: 0; background: transparent; }
-.knowledge-list .result-context > span { display: none; }
-.knowledge-list .result-context p, .knowledge-list .result-summary {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-  margin: .25rem 0 0;
+.knowledge-list .result-summary {
+  margin: .4rem 0 0;
   font-size: .9rem;
 }
+.knowledge-list .result-context {
+  margin-top: .6rem;
+  padding: .4rem .65rem;
+  border-inline-start-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 6%, var(--surface));
+}
+.knowledge-list .result-context p { font-size: .9rem; }
 .match-label {
   float: right;
   color: var(--muted);

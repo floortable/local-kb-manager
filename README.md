@@ -4,6 +4,8 @@
 
 ## Composeで起動
 
+このREADMEでいう「標準のCompose構成」は、リポジトリ直下の `compose.yaml` だけを使う構成です。DB更新用の `migrate`、JSON取り込み用の `kb-importer`、画面とAPIを提供する `kb-web` が含まれます。下の起動例では `-f` を省略しています。意味検索には `compose.semantic.yaml`、取り込み済みJSONの自動アーカイブには `compose.archive.yaml` を、使用する機能に応じて追加します。
+
 Docker EngineとComposeが必要です。Ubuntuのローカルディスク上に、実行UID/GIDで書き込めるDBディレクトリを作ります。
 
 ```sh
@@ -21,7 +23,31 @@ curl http://127.0.0.1:8080/readyz
 
 スタンドアロン版Composeを利用する場合は、上記の `docker compose` を `docker-compose` に置き換えます。
 
-取り込み済みJSONを自動で `Archive/` に移す場合は、通常の起動コマンドに `-f compose.yaml -f compose.archive.yaml` を付けます。これは `.env` の設定項目ではありません。ディレクトリの準備と起動コマンドは [自動アーカイブの手順](#ubuntuで取り込み済みjsonをアーカイブ) を参照してください。
+### .envでCompose構成を選ぶ
+
+リポジトリ直下の `.env` に、使う構成に対応する `COMPOSE_FILE` を **1行だけ** 書きます。すでに設定があれば、その行を編集してください。UbuntuとmacOSではファイル名を `:` で区切り、`compose.yaml` を先頭に置きます。
+
+| 構成 | `.env` の1行 |
+| --- | --- |
+| 標準 | `COMPOSE_FILE=compose.yaml` |
+| 意味検索 | `COMPOSE_FILE=compose.yaml:compose.semantic.yaml` |
+| 自動アーカイブ | `COMPOSE_FILE=compose.yaml:compose.archive.yaml` |
+| 意味検索と自動アーカイブ | `COMPOSE_FILE=compose.yaml:compose.semantic.yaml:compose.archive.yaml` |
+
+リポジトリ直下で以下を実行すると、`.env` の構成でサービスを確認し、起動できます。
+
+```sh
+docker compose config --services
+docker compose up -d --build
+```
+
+意味検索を選ぶと、サービス一覧に `kb-indexer` が加わります。自動アーカイブのディレクトリと権限は [自動アーカイブの手順](#ubuntuで取り込み済みjsonをアーカイブ) を参照してください。`.env` で選ぶ場合は `-f` を省略します。コマンドに `-f` を付けた場合は、そのファイル指定が優先されます。[Docker ComposeのCOMPOSE_FILE仕様](https://docs.docker.com/compose/how-tos/environment-variables/envvars/#compose_file)
+
+### コマンド末尾のサービス名
+
+`docker compose up -d --build` は、選んだ構成の全サービスを起動・更新します。`docker compose up -d --build kb-web` の末尾にある `kb-web` は、画面とAPIのサービスを更新対象にする指定です。Composeは必要な依存サービス（この場合は `migrate`）も処理します。対象に指定していない `kb-importer` や `kb-indexer` の更新には、サービス名を省略するか、それらも指定してください。
+
+`docker compose logs migrate kb-web` では、末尾の名前はログの表示対象です。`docker compose exec -T kb-web ...` では、コマンドを実行するコンテナを指定します。
 
 ## 既存環境のDBマイグレーション
 
@@ -41,7 +67,7 @@ docker compose logs migrate
 curl -fsS http://127.0.0.1:8080/readyz
 ```
 
-意味検索や自動アーカイブを使っている環境では、停止・起動・確認の各Composeコマンドに、普段と同じ `-f` オプションを付けてください。例えば意味検索を使う環境の起動は `docker compose -f compose.yaml -f compose.semantic.yaml up -d --build` です。ポートを変更している場合は `/readyz` のURLも合わせます。
+停止・起動・確認には、普段と同じCompose構成を使ってください。`.env` の `COMPOSE_FILE` で設定済みなら、上記のコマンドをそのまま使えます。普段 `-f` で指定している場合は、各コマンドに同じファイルを指定してください。ポートを変更している場合は `/readyz` のURLも合わせます。
 
 `docker compose ps -a` で `migrate` が `Exited (0)`、`/readyz` がHTTP 200なら更新完了です。スキーマ番号は、起動したWebコンテナで次のように確認できます。
 
