@@ -32,9 +32,9 @@ export async function readArticlePage(expected, bodySelector, productsSelector, 
       return {code: "invalid_container", matches: count};
     }
     if (root && rendered(root)) {
-      const validTitle = value => value && !/^(?:(?:wolken|walken)\s*(?:[|–—-]\s*support)?|support|loading[. …]*|読み込み中[. …]*)$/i.test(value);
-      const cleanTitle = value => (value || "").trim()
-        .replace(/\s+[|–—]\s*(?:wolken|walken)(?:\s*[|–—-]\s*support)?$/i, "").trim();
+      // A single brand followed by a support label is often the portal title.
+      const validTitle = value => value && !/^(?:[^\s|–—]+\s*[|–—-]\s*support|support|loading[. …]*|読み込み中[. …]*)$/i.test(value);
+      const cleanTitle = value => (value || "").trim();
       const titleNode = [...(root.closest(".article-section") || root).querySelectorAll("h2.article_detail, h1.article_detail"),
         ...root.querySelectorAll("h1"), ...(root.closest("article, main")?.querySelectorAll("h1") || [])]
         .find(node => rendered(node) && !node.closest(excluded) && validTitle(cleanTitle(node.innerText)));

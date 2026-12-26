@@ -52,7 +52,7 @@ class ImportTest(unittest.TestCase):
         """)
         self.db.commit()
         with self.assertRaises(ValueError):
-            capture_article(self.db, {**revised, "title": "walken | Support"}, peer, None)
+            capture_article(self.db, {**revised, "title": "ExamplePortal | Support"}, peer, None)
         self.assertEqual(self.count("recapture_requests"), 1)
         self.assertEqual(capture_article(self.db, revised, peer, None), "updated")
         self.assertEqual(self.count("recapture_requests"), 0)
