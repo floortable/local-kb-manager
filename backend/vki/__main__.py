@@ -29,9 +29,10 @@ from .search_runtime import SearchCancelled, SearchRuntime
 from .semantic import watch_index
 from .sources import client_nickname, origin_metadata, recent_sources, record_notice, save_nickname
 from .views import article, inventory, overview
+from .attention import attention_changes
 
 DB = Path(os.environ.get("VKI_DB", "data/database/vki.sqlite3"))
-SCHEMA = 13
+SCHEMA = 14
 STATIC = Path(__file__).with_name("static")
 ANALYSIS_ROUTE = re.compile(r"/api/v1/articles/([0-9]{1,32})/(analysis-kit|analysis(?:/review)?)")
 CATEGORY_ROUTE = "/api/v1/analysis/categories"
@@ -298,7 +299,7 @@ class HealthHandler(BaseHTTPRequestHandler):
                     code, body = 400, b'{"error":"invalid_parameters"}'
                 except sqlite3.Error:
                     code, body = 503, b'{"error":"unavailable"}'
-        elif path in {"/api/v1/search", "/api/v1/overview", "/api/v1/inventory", "/api/v1/recapture"} or article_path:
+        elif path in {"/api/v1/search", "/api/v1/overview", "/api/v1/inventory", "/api/v1/recapture", "/api/v1/attention"} or article_path:
             try:
                 values = parse_qs(route.query, max_num_fields=128 if path == "/api/v1/search" else 16)
                 params = {key: entries[-1] for key, entries in values.items()}
@@ -306,6 +307,14 @@ class HealthHandler(BaseHTTPRequestHandler):
                     params["product"] = values["product"]
                 if path == "/api/v1/search":
                     result = search_response(params)
+                elif path == "/api/v1/attention":
+                    cache_key = (SEARCH_RUNTIME.generation(DB), "attention", tuple(sorted(params.items())))
+                    result = SEARCH_RUNTIME.lookup(cache_key)
+                    if result is None:
+                        with closing(connect(read_only=True)) as db:
+                            db.execute("BEGIN")
+                            result = attention_changes(db, **params)
+                        SEARCH_RUNTIME.store(cache_key, result)
                 else:
                     with closing(connect(read_only=True)) as db:
                         db.execute("BEGIN")

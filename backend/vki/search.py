@@ -10,7 +10,7 @@ from .semantic import EMBEDDING_REVISION, MIN_SIMILARITY, SOURCE_KIND, SOURCE_RE
 
 
 # Normalize comparable source dates for sorting without inventing a stored timezone.
-KB_UPDATE_ORDER = """
+KB_UPDATE_TIMESTAMP = """
     coalesce(
         julianday(f.updated_at),
         CASE
@@ -21,8 +21,9 @@ KB_UPDATE_ORDER = """
                     substr(trim(f.updated_raw), 1, 2) || '-' ||
                     substr(trim(f.updated_raw), 4, 2) || substr(trim(f.updated_raw), 11))
         END
-    ) DESC, f.fetched_at DESC, a.id DESC
+    )
 """
+KB_UPDATE_ORDER = KB_UPDATE_TIMESTAMP + " DESC, f.fetched_at DESC, a.id DESC"
 KB_UPDATE_DAY = """
     coalesce(
         CASE

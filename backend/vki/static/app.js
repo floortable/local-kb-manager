@@ -80,6 +80,78 @@ async function overviewScreen(root, params) {
   homeContents(home, await overview);
 }
 
+async function attentionScreen(root, params, signal) {
+  const heading = element("h1", "注目KB");
+  const explanation = element("p", "取り込んだ新着・更新を、原文と版の差分から自動判定します。表示順はKB更新日時の新しい順です。", "meta");
+  const controls = element("div", null, "attention-controls");
+  const priority = field(controls, "priority", "表示", params, {
+    high: "重要度 高", all: "すべて", pending: "未判定を含むKB",
+  });
+  const days = field(controls, "days", "取り込み期間", params, {
+    7: "直近7日", 30: "直近30日", 90: "直近90日",
+  });
+  priority.setAttribute("aria-label", "表示");
+  days.setAttribute("aria-label", "取り込み期間");
+  priority.value = params.get("priority") || "high";
+  days.value = params.get("days") || "30";
+  const selected = new URLSearchParams({priority: priority.value, days: days.value, page: params.get("page") || "1"});
+  const status = element("p", "判定結果を取得しています…", "meta");
+  status.setAttribute("role", "status");
+  function select() {
+    location.hash = "#attention?" + new URLSearchParams({priority: priority.value, days: days.value});
+  }
+  priority.addEventListener("change", select);
+  days.addEventListener("change", select);
+  root.append(heading, explanation, controls, status);
+  const data = await api("attention?" + selected, signal);
+  if (signal.aborted) return;
+  status.textContent = `対象 ${data.total_kbs}件 · 判定済み ${data.judged}件 · 未判定 ${data.counts.pending}件 · 重要度 高 ${data.counts.high}件`;
+  if (data.counts.pending) {
+    status.append("　", link("未判定の内容を見る", "#attention?" +
+      new URLSearchParams({days: days.value, priority: "pending"})));
+    root.append(element("p", "未判定の取得や差分があります。一部の変更が判定済みでも、確認できない変更が残るKBを含みます。", "meta"));
+  }
+  const results = element("section", null, "attention-results");
+  results.setAttribute("aria-label", "注目KB一覧");
+  for (const item of data.items) {
+    const card = element("article", null, "panel attention-card");
+    const info = element("p", null, "attention-meta meta");
+    if (item.article_number) info.append(element("span", "KB " + item.article_number, "kb-id"));
+    if (item.priority === "high") info.append(element("span", "重要度 高", "attention-priority"));
+    if (item.pending) info.append(element("span", "未判定あり", "activity-kind"));
+    const when = item.sorts_by_observed ? formatTime(item.observed_at) :
+      item.updated_at ? formatTime(item.updated_at) : item.updated_raw;
+    info.append(element("span", (item.sorts_by_observed ? "取り込み " : "KB更新 ") + when));
+    const title = element("h2");
+    if (item.version_id) title.append(articleLink(item.article_number, item.title, item.version_id));
+    else title.textContent = item.title || "取得に失敗したKB";
+    const details = element("dl");
+    for (const [label, value] of [["何が変わったか", item.change], ["影響を受ける対象", item.impact], ["確認が必要な理由", item.reason]]) {
+      details.append(element("dt", label), element("dd", value));
+    }
+    card.append(info, title, details);
+    results.append(card);
+  }
+  if (!data.items.length) results.append(element("p", data.counts.pending
+    ? "表示対象はありません。未判定のKBがあります。"
+    : "表示対象はありません。"));
+  root.append(results);
+  const pages = Math.ceil(data.matching / 25);
+  if (pages > 1) {
+    const navigation = element("nav", null, "pagination");
+    navigation.setAttribute("aria-label", "注目KBのページ");
+    const pageLink = (label, page) => {
+      const query = new URLSearchParams(selected);
+      query.set("page", page);
+      return link(label, "#attention?" + query);
+    };
+    if (data.page > 1) navigation.append(pageLink("前へ", data.page - 1));
+    navigation.append(element("span", `${data.page} / ${pages} ページ`));
+    if (data.page < pages) navigation.append(pageLink("次へ", data.page + 1));
+    root.append(navigation);
+  }
+}
+
 function homeContents(root, {metrics, recent, products, import_issues: issues, sources, update_activity: updates}) {
   const grid = element("div", null, "grid home-metrics");
   for (const [key, label] of Object.entries({
@@ -1181,7 +1253,7 @@ async function articleScreen(root, params, signal) {
     (versionId ? "?" + new URLSearchParams({version: versionId}) : ""), signal);
   if (signal?.aborted) return;
   const {version, fetch: dates} = data;
-  const back = link("← " + (lastHome.includes("?") ? "検索結果に戻る" : "トップページに戻る"), lastHome);
+  const back = link("← " + (lastHome.startsWith("#attention") ? "注目KBに戻る" : lastHome.includes("?") ? "検索結果に戻る" : "トップページに戻る"), lastHome);
   back.classList.add("back-link");
   const heading = element("div", null, "panel article-heading");
   heading.append(element("span", "KB " + number, "kb-id"),
@@ -1272,7 +1344,10 @@ async function render() {
   root.setAttribute("aria-busy", "true");
   try {
     if (screen === "article") await articleScreen(root, new URLSearchParams(query));
-    else await overviewScreen(root, new URLSearchParams(query));
+    else if (screen === "attention") {
+      lastHome = location.hash;
+      await attentionScreen(root, new URLSearchParams(query), workspaceLifetime.signal);
+    } else await overviewScreen(root, new URLSearchParams(query));
   } catch (error) {
     root.append(element("p", error.message || "読み込みに失敗しました。", "error"));
   } finally {

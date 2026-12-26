@@ -371,3 +371,16 @@ header { background: #141b2d; }
 @media (max-width: 1359px) {
   .kb-search:has(.advanced-filters:not([hidden])) { position: static; }
 }
+
+.header-link { margin-inline-start: auto; color: #e0e7ff; font-weight: 650; }
+.header-link:hover { color: #fff; }
+.attention-controls, .attention-meta { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1rem; }
+.attention-card dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .35rem 1rem; margin-block-end: 0; }
+.attention-card dt { color: var(--muted); font-weight: 650; }
+.attention-card dd { margin: 0; overflow-wrap: anywhere; }
+.attention-priority { padding: .1rem .5rem; border-radius: .35rem; background: #fdebd8; color: #713c15; font-weight: 700; }
+.attention-meta { margin-block: 0 .45rem; }
+@media (max-width: 520px) {
+  .attention-card dl { grid-template-columns: 1fr; gap: .15rem; }
+  .attention-card dd + dt { margin-top: .45rem; }
+}
