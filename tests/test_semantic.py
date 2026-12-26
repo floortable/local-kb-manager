@@ -77,6 +77,21 @@ class SemanticSearchTest(unittest.TestCase):
             self.assertEqual(search(self.db, "certificate", mode="hybrid")["total_items"], 1)
             self.assertEqual(index_pending(self.db, model), 1)
 
+    def test_semantic_only_requires_absolute_and_relative_similarity(self):
+        index_pending(self.db, FixtureEncoder())
+        for nonmatching_score in (0.81, 0.85, 0.89):
+            with self.subTest(score=nonmatching_score):
+                def similarity(vector):
+                    return 0.9 if array("f", vector)[0] else nonmatching_score
+
+                with patch("vki.search.similarity_function", return_value=similarity):
+                    result = search(self.db, "certificate", mode="hybrid")
+                articles = {item["article_number"] for item in result["items"]}
+                expected = {"101", "103"} if nonmatching_score < 0.89 else {"101", "102", "103"}
+                self.assertEqual(articles, expected)
+        with patch("vki.search.similarity_function", return_value=lambda _: 0.81):
+            self.assertEqual(search(self.db, "unrelated question", mode="hybrid")["total_items"], 0)
+
     def test_hybrid_falls_back_to_keywords_before_indexing(self):
         result = search(self.db, "certificate", mode="hybrid")
         self.assertEqual(result["semantic_status"], "unavailable")

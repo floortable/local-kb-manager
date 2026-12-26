@@ -108,6 +108,11 @@ def short_literal_excerpt(text, query, start, end):
         text[match.end():right]) + ("…" if right < len(text) else "")
 
 
+# Only apply these gates to articles contributed solely by the semantic channel.
+SEMANTIC_ONLY_MIN_SIMILARITY = 0.82
+SEMANTIC_ONLY_MAX_GAP = 0.02
+
+
 def semantic_candidates(db, matching, args, similarity):
     db.create_function("embedding_similarity", 1, similarity, deterministic=True)
     return db.execute(f"""
@@ -128,7 +133,7 @@ def semantic_candidates(db, matching, args, similarity):
             FROM best WHERE passage_rank=1
             ORDER BY score DESC, version_id DESC LIMIT 100
         )
-        SELECT top.version_id, p.excerpt
+        SELECT top.version_id, p.excerpt, top.score
         FROM top JOIN search_passages p
           ON p.document_id=top.document_id AND p.position=top.position
         ORDER BY top.score DESC, top.version_id DESC
@@ -274,14 +279,18 @@ def search(db, q="", mode="auto", product="", fetched_from="", fetched_to="",
                 SELECT *, row_number() OVER (ORDER BY score, version_id DESC) AS rank FROM keyword
             ), semantic AS (
                 SELECT json_extract(value,'$[0]') AS version_id,
-                       json_extract(value,'$[1]') AS excerpt, key+1 AS rank
+                       json_extract(value,'$[1]') AS excerpt,
+                       json_extract(value,'$[2]') AS similarity, key+1 AS rank
                 FROM json_each(?)
             ), hits AS (
-                SELECT version_id FROM lexical UNION SELECT version_id FROM semantic
+                SELECT version_id FROM lexical
+                UNION
+                SELECT version_id FROM semantic
+                WHERE similarity >= ? AND similarity >= (SELECT max(similarity) FROM semantic) - ?
             )
         """
         cte_args = (*args, keyword_query,
-                    json.dumps(list(map(tuple, candidates))))
+                    json.dumps(candidates), SEMANTIC_ONLY_MIN_SIMILARITY, SEMANTIC_ONLY_MAX_GAP)
         matching = """
             FROM hits h JOIN article_versions v ON v.id=h.version_id
             JOIN articles a ON a.id=v.article_id JOIN fetch_events f ON f.id=a.current_fetch_id
