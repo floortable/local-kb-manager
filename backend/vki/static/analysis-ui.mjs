@@ -169,9 +169,8 @@ function resultForm(base, version, reload) {
     return checkbox;
   });
   detail.append(options);
-  const prepare = action("分析用データを取得", message, async () => {
+  async function prepareKit(selected) {
     const params = new URLSearchParams({version});
-    const selected = selections.filter(input => input.checked).map(input => input.value);
     if (selected.length) params.set("detail", selected.join(","));
     const pack = await request(base + "-kit?" + params, {token: token.input.value.trim()});
     responseSchema = pack.response_schema;
@@ -180,7 +179,15 @@ function resultForm(base, version, reload) {
     prompt.input.focus();
     prompt.input.select();
     message.textContent = "選択したテキストをコピーし、利用を許可されたAIに貼り付けてください。";
+  }
+  const prepare = action("分析用データを取得", message, () =>
+    prepareKit(selections.filter(input => input.checked).map(input => input.value)));
+  const prepareRatings = action("分類・影響度・重要度・再現性付きで取得", message, () => {
+    const selected = ["classification", "impact", "importance", "reproducibility"];
+    return prepareKit(selected);
   });
+  const prepareActions = node("div", null, "analysis-actions");
+  prepareActions.append(prepare, prepareRatings);
   const save = action("分析結果を取り込む", message, async () => {
     const raw = response.input.value;
     repair.wrapper.hidden = true;
@@ -217,7 +224,7 @@ function resultForm(base, version, reload) {
   });
   box.append(node("summary", "分析用データの取得と回答の取り込み"), token.wrapper,
     node("p", "通常分析は概要・症状・原因・対処・注意点のうち、本文で確認できる項目を回答します。", "meta"),
-    detail, prepare, prompt.wrapper, model.wrapper, response.wrapper, save, message, repair.wrapper);
+    prepareActions, detail, prompt.wrapper, model.wrapper, response.wrapper, save, message, repair.wrapper);
   return box;
 }
 
@@ -393,7 +400,7 @@ export async function mountAnalysis(panel, number, version) {
     }
     result.replaceChildren(state, grid);
     if (!analysis.fields.importance) {
-      result.insertBefore(node("p", "この分析には記事の重要度がありません。新しい分析キットで再分析できます。", "meta"), grid);
+      result.insertBefore(node("p", "この回答には重要度が含まれていません。評価を依頼するには「分類・影響度・重要度・再現性付きで取得」で再分析してください。根拠が見つからない項目は省略されます。", "meta"), grid);
     }
     if (analysis.category_candidates.length) result.append(candidatePanel(analysis, labels, review.input, load));
   }
