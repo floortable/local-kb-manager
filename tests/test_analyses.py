@@ -32,7 +32,7 @@ class AnalysisTest(unittest.TestCase):
                     "Limited support replaces standard support at end of life.\n\nResolution\nRestart the service.",
         }
         self.import_article()
-        self.package = analysis_package(self.db, "101")
+        self.package = analysis_package(self.db, "101", schema_version="1.1")
         source = self.package["input"]["article"]
         self.version = source["article_version_id"]
         self.evidence = [{"section_id": source["sections"][0]["section_id"], "quote": "The service stops."}]
@@ -49,6 +49,27 @@ class AnalysisTest(unittest.TestCase):
     def import_article(self):
         (self.root / "article.json").write_text(json.dumps(self.record))
         scan(self.db, self.root, None)
+
+    def test_compact_package_accepts_only_known_fields_and_keeps_detail_selectable(self):
+        kit = analysis_package(self.db, "101")
+        fields = kit["response_schema"]["properties"]["fields"]
+        self.assertEqual(set(fields["properties"]), {"summary", "symptoms", "cause", "resolutions", "cautions"})
+        self.assertEqual(fields["required"], [])
+        self.assertNotIn("category_catalog", kit["input"])
+        result = {**self.result, "schema_version": "1.2", "prompt_revision": "3",
+                  "fields": {"summary": self.result["fields"]["summary"]}}
+        del result["category_suggestions"]
+        saved = submit_analysis(self.db, "101", result)
+        stored = analysis_result(self.db, "101", analysis_id=saved["analysis_id"])["analysis"]
+        self.assertEqual(set(stored["fields"]), {"summary"})
+        with self.assertRaises(AnalysisError):
+            review_field(self.db, "101", {"analysis_id": saved["analysis_id"], "field": "impact",
+                                          "status": "confirmed", "note": ""})
+        detail = analysis_package(self.db, "101", detail=("classification", "importance", "reproducibility"))
+        self.assertIn("category_catalog", detail["input"])
+        selected = detail["response_schema"]["properties"]["fields"]["properties"]
+        self.assertTrue({"article_types", "importance", "reproducibility"} <= selected.keys())
+        self.assertTrue({"impact", "procedures"}.isdisjoint(selected))
 
     def test_raw_json_round_trip_and_version_isolation(self):
         self.assertIn(self.version, self.package["prompt_text"])
@@ -119,7 +140,7 @@ class AnalysisTest(unittest.TestCase):
         self.assertEqual(candidates[0]["status"], "pending")
         manage_category(self.db, {"action": "accept", "candidate_id": candidates[0]["id"],
                                   "category_id": "feature.example", "label": "Example Technology"})
-        catalog = analysis_package(self.db, "101")["input"]["category_catalog"]
+        catalog = analysis_package(self.db, "101", schema_version="1.1")["input"]["category_catalog"]
         entry = next(row for row in catalog if row["id"] == "feature.example")
         self.assertIn("Example Feature", entry["aliases"])
         self.result["fields"]["features"] = {"status": "known", "origin": "inferred",

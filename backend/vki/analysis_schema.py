@@ -1,10 +1,19 @@
 """The portable response contract and its dependency-free subset validator."""
 import re
 
-SCHEMA_VERSION = "1.1"
-PROMPT_VERSIONS = {"1.0": "1", "1.1": "2"}
+SCHEMA_VERSION = "1.2"
+PROMPT_VERSIONS = {"1.0": "1", "1.1": "2", "1.2": "3"}
 PROMPT_REVISION = PROMPT_VERSIONS[SCHEMA_VERSION]
 AXES = ("article_types", "products", "components", "features", "technical_categories")
+CORE_FIELDS = ("summary", "symptoms", "cause", "resolutions", "cautions")
+DETAIL_GROUPS = {
+    "classification": (*AXES, "keywords"),
+    "impact": ("impact",),
+    "importance": ("importance",),
+    "reproducibility": ("conditions", "scope", "reproducibility"),
+    "procedures": ("workarounds", "procedures"),
+    "security": ("security_references",),
+}
 LABELS = {
     "summary": "概要", "article_types": "記事種別", "products": "関連製品", "components": "コンポーネント",
     "features": "機能", "technical_categories": "技術カテゴリ", "symptoms": "症状",
@@ -35,10 +44,12 @@ def structure(**fields):
     return {"type": "object", "properties": fields, "required": list(fields), "additionalProperties": False}
 
 
-def response_schema(version_id, sections, categories, *, review=False, schema_version=SCHEMA_VERSION):
+def response_schema(version_id, sections, categories, *, review=False, schema_version=SCHEMA_VERSION, detail=None):
     if not isinstance(schema_version, str) or schema_version not in PROMPT_VERSIONS:
         raise AnalysisError("未対応の schema_version です")
-    evidence = sequence(structure(section_id=choices(*sections), quote=text(800)), 12)
+    compact = schema_version == "1.2"
+    evidence = (sequence(structure(section_id=text(80), quote=text(400)), 4) if compact else
+                sequence(structure(section_id=choices(*sections), quote=text(800)), 12))
     # Every nullable value is checked by the server's state/evidence rules as well.
     def claim(value, states=("known", "unknown", "not_applicable", "explicit_none")):
         value = dict(value)
@@ -94,6 +105,29 @@ def response_schema(version_id, sections, categories, *, review=False, schema_ve
             ), limit=10, minimum=1),
             rationale=text(1000),
         ), states=("known", "unknown"))
+    if compact:
+        if detail is not None:
+            selected = {*CORE_FIELDS, *(field for group in detail for field in DETAIL_GROUPS[group])}
+            fields = {name: definition for name, definition in fields.items() if name in selected}
+        # A missing field means the source did not support an answer.
+        field_schema = structure(**fields)
+        field_schema.update(required=[], minProperties=1)
+        if not review:
+            for claim_schema in fields.values():
+                claim_schema["properties"]["status"]["enum"] = [
+                    state for state in claim_schema["properties"]["status"]["enum"]
+                    if state in {"known", "explicit_none"}
+                ]
+        schema = structure(
+            schema_version=choices(schema_version), prompt_revision=choices(PROMPT_VERSIONS[schema_version]),
+            article_version_id=choices(version_id), fields=field_schema,
+        )
+        if detail is None or "classification" in detail:
+            schema["properties"]["category_suggestions"] = sequence(structure(
+                axis=choices(*AXES), label=text(100), reason=text(), evidence=evidence,
+            ), 5)
+        return {"$schema": "https://json-schema.org/draft/2020-12/schema", **schema}
+
     schema = structure(
         schema_version=choices(schema_version), prompt_revision=choices(PROMPT_VERSIONS[schema_version]),
         article_version_id=choices(version_id),
@@ -116,13 +150,15 @@ def validate_shape(value, schema, path="result"):
             raise AnalysisError(f"{path}: 値の型が不正です")
     if isinstance(value, dict) and "properties" in schema:
         properties = schema["properties"]
-        if value.keys() != properties.keys():
-            missing = sorted(properties.keys() - value.keys())
-            extra = sorted(value.keys() - properties.keys())
+        missing = sorted(set(schema.get("required", ())) - value.keys())
+        extra = sorted(value.keys() - properties.keys())
+        if missing or extra:
             description = "不足: " + ", ".join(missing) if missing else "未定義: " + ", ".join(extra)
             raise AnalysisError(f"{path}: {description[:240]}")
-        for name, definition in properties.items():
-            validate_shape(value[name], definition, f"{path}.{name}")
+        if len(value) < schema.get("minProperties", 0):
+            raise AnalysisError(f"{path}: 原文で確認できる項目を入力してください")
+        for name, item in value.items():
+            validate_shape(item, properties[name], f"{path}.{name}")
     elif isinstance(value, list):
         if not schema.get("minItems", 0) <= len(value) <= schema.get("maxItems", len(value)):
             raise AnalysisError(f"{path}: 項目数が許容範囲外です")

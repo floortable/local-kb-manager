@@ -403,7 +403,12 @@ class HealthHandler(BaseHTTPRequestHandler):
                         version = query.get("version", [None])[0]
                         db.execute("BEGIN")
                         if action == "analysis-kit":
-                            data = analysis_package(db, number, version)
+                            options = {}
+                            if query.get("schema_version"):
+                                options["schema_version"] = query["schema_version"][0]
+                            detail = query.get("detail", [""])[0]
+                            data = analysis_package(db, number, version, detail=detail.split(",") if detail else (),
+                                                    **options)
                         elif action == "analysis":
                             selected = query.get("id", [None])[0]
                             if selected and (not re.fullmatch("[0-9]{1,18}", selected) or int(selected) < 1):

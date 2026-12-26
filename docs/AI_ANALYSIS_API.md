@@ -21,7 +21,9 @@ Composeの `.env` に異なるトークンを指定し、`docker compose up -d -
 curl -fsS -H "Authorization: Bearer $VKI_ANALYSIS_TOKEN" "$LOCAL_KB_URL/api/v1/articles/123/analysis-kit" -o analysis-kit.json
 ~~~
 
-`GET /api/v1/articles/{number}/analysis-kit` は、`prompt`、`prompt_revision`、対象版の記事・セクションとカテゴリ台帳を含む `input`、JSON Schemaの `response_schema`、コピペ用の `prompt_text`、回答の `submit_path` を返します。構造化出力に対応したAIには、指示と入力データ、回答Schemaを個別に渡せます。`?version=<版ID>` を付ければ過去版を指定できます。
+`GET /api/v1/articles/{number}/analysis-kit` は、`prompt`、`prompt_revision`、対象版の記事とセクションを含む `input`、JSON Schemaの `response_schema`、コピペ用の `prompt_text`、回答の `submit_path` を返します。構造化出力に対応したAIには、指示と入力データ、回答Schemaを個別に渡せます。`?version=<版ID>` を付ければ過去版を指定できます。
+
+通常のキットはSchema 1.2で、概要・症状・原因・対処・注意点のうち、本文で裏付けられる項目だけを要求します。詳細分析は `detail=classification,impact,importance,reproducibility,procedures,security` から必要な値だけをカンマ区切りで指定します。分類を選んだときだけカテゴリ台帳が入力に加わります。旧形式が必要な場合は `schema_version=1.1` を指定できます。
 
 AIが返した回答を `analysis-result.json` に保存し、ラッパーを付けず送信します。
 
@@ -41,7 +43,7 @@ curl -fsS -H "Authorization: Bearer $VKI_ANALYSIS_TOKEN" -H 'Content-Type: appli
 
 ## 回答の仕様
 
-ルートは `schema_version`、`prompt_revision`、`article_version_id`、`fields`、`category_suggestions` です。分析日時はサーバーの受付日時で、モデルの推論時刻ではありません。
+ルートの必須項目は `schema_version`、`prompt_revision`、`article_version_id`、`fields` です。Schema 1.2では不明・該当なしの項目を省略し、`fields` に少なくとも1項目を入れます。`category_suggestions` は分類を選んだ場合の任意項目です。旧形式では `category_suggestions` と各分析項目が必須です。分析日時はサーバーの受付日時で、モデルの推論時刻ではありません。
 
 | 状態 | 値と根拠 |
 | --- | --- |
@@ -55,7 +57,7 @@ curl -fsS -H "Authorization: Bearer $VKI_ANALYSIS_TOKEN" -H 'Content-Type: appli
 
 `fields.importance` は「見落とすと判断や対応がどれだけ変わるか」の評価です。障害発生時の影響度 `impact` や再現性 `reproducibility` とは別に保持します。`known` の場合は `level`（`critical` / `high` / `medium` / `low`）、1件以上の `reason_codes`、判断理由 `rationale`、根拠の引用が必要です。根拠がなければ `unknown` にします。
 
-重大で再現しやすい障害は高評価の候補です。サポートポリシーの変更、EOL、契約条件、移行期限が運用上の判断を変える記事も、障害の記載がなくても高評価の候補になります。記事詳細では重要度・複数の理由・説明をレビューできます。新しい分析キットはSchema 1.1を返します。既存の1.0の結果は表示と再送が可能で、重要度を追加するには新しいキットで再分析します。
+重大で再現しやすい障害は高評価の候補です。サポートポリシーの変更、EOL、契約条件、移行期限が運用上の判断を変える記事も、障害の記載がなくても高評価の候補になります。記事詳細では重要度・複数の理由・説明をレビューできます。詳細分析で「重要度」を選ぶと、Schema 1.2でも評価できます。既存の1.0と1.1の結果は引き続き表示・再送できます。
 
 ## 人による確認と分類管理
 

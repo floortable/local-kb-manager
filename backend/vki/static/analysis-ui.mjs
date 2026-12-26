@@ -151,8 +151,29 @@ function resultForm(base, version, reload) {
   repair.wrapper.hidden = true;
   let responseSchema;
   const message = feedback();
+  const detail = node("details", null, "analysis-detail-options");
+  detail.append(node("summary", "詳細分析の項目を選ぶ"));
+  const options = node("div", null, "analysis-detail-choices");
+  const groups = [
+    ["classification", "分類"], ["impact", "影響度"], ["importance", "重要度"],
+    ["reproducibility", "再現性・発生条件"], ["procedures", "詳細手順・回避策"],
+    ["security", "セキュリティ参照"],
+  ];
+  const selections = groups.map(([key, label]) => {
+    const wrapper = node("label");
+    const checkbox = node("input");
+    checkbox.type = "checkbox";
+    checkbox.value = key;
+    wrapper.append(checkbox, label);
+    options.append(wrapper);
+    return checkbox;
+  });
+  detail.append(options);
   const prepare = action("分析用データを取得", message, async () => {
-    const pack = await request(base + "-kit?" + new URLSearchParams({version}), {token: token.input.value.trim()});
+    const params = new URLSearchParams({version});
+    const selected = selections.filter(input => input.checked).map(input => input.value);
+    if (selected.length) params.set("detail", selected.join(","));
+    const pack = await request(base + "-kit?" + params, {token: token.input.value.trim()});
     responseSchema = pack.response_schema;
     prompt.input.value = pack.prompt_text;
     prompt.wrapper.hidden = false;
@@ -176,7 +197,7 @@ function resultForm(base, version, reload) {
         repair.input.value =
           "以下のKB分析回答を、元のKBと同じ回答Schemaに従う有効なJSONオブジェクトに直してください。\n" +
           "版ID・原文引用・技術情報は根拠なしに書き換えず、欠けた内容は元のKBから確認してください。" +
-          "内容を確認できない項目はSchemaに従って unknown にしてください。返答はJSONだけにしてください。\n" +
+          "内容を確認できない項目はSchemaに従って省略するか、不明として扱ってください。返答はJSONだけにしてください。\n" +
           "Local KBのエラー: " + diagnostic + "\n" +
           (responseSchema ? "\n回答Schema:\n" + JSON.stringify(responseSchema) + "\n" : "") +
           "\n修復対象の回答:\n" + raw;
@@ -194,8 +215,9 @@ function resultForm(base, version, reload) {
     response.input.value = "";
     await reload(result.analysis_id);
   });
-  box.append(node("summary", "分析用データの取得と回答の取り込み"), token.wrapper, prepare,
-    prompt.wrapper, model.wrapper, response.wrapper, save, message, repair.wrapper);
+  box.append(node("summary", "分析用データの取得と回答の取り込み"), token.wrapper,
+    node("p", "通常分析は概要・症状・原因・対処・注意点のうち、本文で確認できる項目を回答します。", "meta"),
+    detail, prepare, prompt.wrapper, model.wrapper, response.wrapper, save, message, repair.wrapper);
   return box;
 }
 
