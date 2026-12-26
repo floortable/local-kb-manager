@@ -179,6 +179,7 @@ def search(db, q="", mode="auto", product="", fetched_from="", fetched_to="",
         parts = [quote_fts(part) for part in q.split()]
         if use_prefix and q[-1].isalnum():
             parts[-1] += "*"
+    assist_query = quote_fts(" ".join(q.split())) if len(q) >= 3 and mode in {"fulltext", "hybrid"} else None
     joins, where, args = "", ["1=1"], []
     order = KB_UPDATE_ORDER
     order_args = []
@@ -257,6 +258,7 @@ def search(db, q="", mode="auto", product="", fetched_from="", fetched_to="",
     start, end = f"[hit-{nonce}]", f"[/hit-{nonce}]"
     cte, cte_args = "", ()
     approximate = False
+    assist_only = False
     if mode == "hybrid":
         def compare_passages():
             return [tuple(row) for row in semantic_candidates(db, matching, args, similarity)]
@@ -284,19 +286,24 @@ def search(db, q="", mode="auto", product="", fetched_from="", fetched_to="",
                        json_extract(value,'$[1]') AS excerpt,
                        json_extract(value,'$[2]') AS similarity, key+1 AS rank
                 FROM json_each(?)
+            ), assist AS (
+                SELECT rowid AS version_id FROM analyzed_terms WHERE analyzed_terms MATCH ?
             ), hits AS (
                 SELECT version_id FROM lexical
+                UNION
+                SELECT e.version_id FROM eligible e JOIN assist t ON t.version_id=e.version_id
                 UNION
                 SELECT version_id FROM semantic
                 WHERE similarity >= ? AND similarity >= (SELECT max(similarity) FROM semantic) - ?
             )
         """
         cte_args = (*args, keyword_query,
-                    json.dumps(candidates), SEMANTIC_ONLY_MIN_SIMILARITY, SEMANTIC_ONLY_MAX_GAP)
+                    json.dumps(candidates), assist_query or quote_fts(""), SEMANTIC_ONLY_MIN_SIMILARITY, SEMANTIC_ONLY_MAX_GAP)
         matching = """
             FROM hits h JOIN article_versions v ON v.id=h.version_id
             JOIN articles a ON a.id=v.article_id JOIN fetch_events f ON f.id=a.current_fetch_id
             LEFT JOIN lexical l ON l.version_id=v.id LEFT JOIN semantic s ON s.version_id=v.id
+            LEFT JOIN assist t ON t.version_id=v.id
         """
         args = []
         order = "(coalesce(1.2/(60+l.rank), 0) + coalesce(1.0/(60+s.rank), 0)) DESC, " + order
@@ -307,12 +314,19 @@ def search(db, q="", mode="auto", product="", fetched_from="", fetched_to="",
             args[0] = fallback
             total_items = db.execute("SELECT count(*) " + matching, args).fetchone()[0]
             approximate = total_items > 0
+    if total_items == 0 and allow_approximate and assist_query:
+        matching = matching.replace(joins, "JOIN analyzed_terms ON analyzed_terms.rowid=v.id").replace(
+            "article_fts MATCH ?", "analyzed_terms MATCH ?")
+        args[0] = assist_query
+        total_items = db.execute("SELECT count(*) " + matching, args).fetchone()[0]
+        assist_only = True
     total_pages = (total_items + limit - 1) // limit
     page = min(page, max(1, total_pages))
     select_args = ()
     body_hit, title_hit, literal_body = "NULL", "NULL", "NULL"
     semantic_excerpt = "NULL"
-    if joins and mode == "fulltext":
+    assist_hit = "1" if assist_only else "0"
+    if joins and mode == "fulltext" and not assist_only:
         body_hit = "snippet(article_fts, 1, ?, ?, ' … ', 26)"
         title_hit = "highlight(article_fts, 0, ?, ?)"
         select_args = (start, end, start, end)
@@ -320,6 +334,7 @@ def search(db, q="", mode="auto", product="", fetched_from="", fetched_to="",
         literal_body = "v.body_text"
     elif mode == "hybrid":
         semantic_excerpt = "s.excerpt"
+        assist_hit = "t.version_id IS NOT NULL AND l.version_id IS NULL"
     rows = db.execute(
         cte + "SELECT a.article_number, v.public_id AS version_id, v.title, v.url, "
         "f.fetched_at, f.updated_at, f.updated_raw, v.attachment_state, "
@@ -329,7 +344,7 @@ def search(db, q="", mode="auto", product="", fetched_from="", fetched_to="",
             AND length(trim(s.text)) > 0 ORDER BY s.position LIMIT 1
         ), substr(v.body_text, 1, 360)) AS summary, """
         + f"{body_hit} AS body_hit, {title_hit} AS title_hit, {literal_body} AS literal_body, "
-        + f"{semantic_excerpt} AS semantic_excerpt "
+        + f"{semantic_excerpt} AS semantic_excerpt, ({assist_hit}) AS analysis_match "
         + matching + f" ORDER BY {order} LIMIT ? OFFSET ?",
         (*cte_args, *select_args, *args, *order_args, limit, (page - 1) * limit),
     )
@@ -353,6 +368,7 @@ def search(db, q="", mode="auto", product="", fetched_from="", fetched_to="",
     items = []
     for row in rows:
         item = dict(row)
+        item["analysis_match"] = bool(item["analysis_match"])
         original_summary = item.pop("summary")
         analyzed_summary = summaries.get(item["version_id"])
         summary = " ".join((analyzed_summary or original_summary or "").split())

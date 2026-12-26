@@ -188,10 +188,6 @@ article h2 { margin-top: .25rem; }
 .analysis-panel > summary { font-size: 1.12rem; font-weight: 750; }
 .analysis-exchange { margin: .85rem 0; padding: .8rem; border: 1px solid var(--border); border-radius: .6rem; background: color-mix(in srgb, var(--accent) 6%, var(--surface)); }
 .analysis-exchange > summary { color: var(--accent-dark); font-weight: 700; cursor: pointer; }
-.analysis-detail-options { margin-block: .7rem; }
-.analysis-detail-options > summary { cursor: pointer; color: var(--accent-dark); }
-.analysis-detail-choices { display: flex; flex-wrap: wrap; gap: .25rem 1rem; }
-.analysis-detail-choices label { display: flex; align-items: center; gap: .4rem; }
 .analysis-exchange label, .analysis-review label { margin: .55rem 0; }
 .analysis-panel textarea { width: 100%; resize: vertical; padding: .55rem; border: 1px solid #b6c3d4; border-radius: .45rem; color: inherit; background: var(--surface); font: .88rem/1.5 ui-monospace, monospace; }
 .analysis-actions { display: flex; flex-wrap: wrap; align-items: end; gap: .55rem .8rem; margin: .6rem 0; }

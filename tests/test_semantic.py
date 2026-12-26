@@ -71,6 +71,7 @@ class SemanticSearchTest(unittest.TestCase):
                 self.assertEqual([item["article_number"] for item in complete["items"]], ["103", "101"])
                 self.assertEqual(early["approximate"], complete["approximate"])
             self.assertEqual(search(self.db, "KB 102", mode="hybrid")["items"][0]["article_number"], "102")
+            self.assertEqual(search(self.db, "a", mode="hybrid")["semantic_status"], "active")
             self.add_article("101", "Network Manager", "2026-03-06", "Updated", "Retired article.",
                              fetched="2026-04-02T10:00:00Z")
             scan(self.db, self.incoming, None)

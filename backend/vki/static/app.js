@@ -118,6 +118,7 @@ async function attentionScreen(root, params, signal) {
     const info = element("p", null, "attention-meta meta");
     if (item.article_number) info.append(element("span", "KB " + item.article_number, "kb-id"));
     if (item.priority === "high") info.append(element("span", "重要度 高", "attention-priority"));
+    if (item.priority_source === "analysis") info.append(element("span", "AI分析による判定", "activity-kind"));
     if (item.pending) info.append(element("span", "未判定あり", "activity-kind"));
     const when = item.sorts_by_observed ? formatTime(item.observed_at) :
       item.updated_at ? formatTime(item.updated_at) : item.updated_raw;
@@ -1107,6 +1108,7 @@ function renderResults(root, params, {items, page, has_more: hasMore, total_page
       card.append(element("span", match && item.semantic_excerpt ? "語句＋意味" :
         match ? "語句一致" : "意味が近い", "match-label"));
     }
+    if (item.analysis_match) card.append(element("span", "検索補助一致", "match-label"));
     const titleLink = articleLink(item.article_number, item.title, item.version_id);
     if (item.title_match?.length) {
       titleLink.replaceChildren();

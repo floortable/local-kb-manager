@@ -9,6 +9,7 @@ from vki.analyses import (
     manage_category, review_field, submit_analysis,
 )
 from vki.analysis_schema import AnalysisError
+from vki.attention import attention_changes
 from vki.importer import scan
 from vki.search import search
 from vki.views import article
@@ -52,8 +53,55 @@ class AnalysisTest(unittest.TestCase):
         (self.root / "article.json").write_text(json.dumps(self.record))
         scan(self.db, self.root, None)
 
-    def test_compact_package_accepts_only_known_fields_and_keeps_detail_selectable(self):
+    def test_discovery_analysis_feeds_search_and_promotes_only_its_change(self):
         kit = analysis_package(self.db, "101")
+        self.assertEqual(set(kit["response_schema"]["properties"]["fields"]["properties"]),
+                         {"summary", "search_terms", "attention"})
+        event = kit["input"]["change"]["attention_event_id"]
+        self.assertNotIn("category_catalog", kit["input"])
+        self.assertEqual(attention_changes(self.db)["counts"]["high"], 1)  # Initial security reference.
+        self.record.update(body="Issue\nThe service stops. Retain an offline copy before the transition.",
+                           fetchedAt="2026-02-01T00:00:00Z")
+        self.import_article()
+        kit = analysis_package(self.db, "101")
+        source = kit["input"]["article"]
+        change = kit["input"]["change"]
+        self.assertNotEqual(change["attention_event_id"], event)
+        statement = "The service stops. Retain an offline copy before the transition."
+        evidence = [{"section_id": source["sections"][0]["section_id"], "quote": statement}]
+        claim = {"status": "known", "origin": "inferred"}
+        result = {
+            "schema_version": "1.3", "prompt_revision": "4", "article_version_id": source["article_version_id"],
+            "attention_event_id": change["attention_event_id"],
+            "fields": {
+                "summary": {**claim, "value": "移行前の保管について説明しています。", "evidence": evidence},
+                "search_terms": {**claim, "value": ["移行前バックアップ"], "evidence": evidence},
+                "attention": {**claim, "value": {"priority": "high", "change": "移行前の保管が必要になった。",
+                    "audience": "移行予定の利用者", "reason": "準備を見直すため。"},
+                    "evidence": [{"section_id": "change-added", "quote": statement}]},
+            },
+        }
+        with self.assertRaises(AnalysisError):
+            submit_analysis(self.db, "101", {**result, "attention_event_id": event})
+        bad = {**result, "fields": {**result["fields"], "attention": {**result["fields"]["attention"],
+                                                                     "evidence": evidence}}}
+        with self.assertRaises(AnalysisError):
+            submit_analysis(self.db, "101", bad)
+        saved = submit_analysis(self.db, "101", result)
+        attention = attention_changes(self.db)["items"][0]
+        self.assertEqual((attention["priority_source"], attention["impact"]), ("analysis", "移行予定の利用者"))
+        hit = search(self.db, "移行前バックアップ")["items"][0]
+        self.assertTrue(hit["analysis_match"])
+        self.assertEqual(search(self.db, "移行前バックアップ", mode="fulltext")["total_items"], 0)
+        review_field(self.db, "101", {"analysis_id": saved["analysis_id"], "field": "search_terms",
+                                      "status": "incorrect", "note": "検索語を見直す"})
+        self.assertEqual(search(self.db, "移行前バックアップ")["total_items"], 0)
+        review_field(self.db, "101", {"analysis_id": saved["analysis_id"], "field": "attention",
+                                      "status": "incorrect", "note": "判定を見直す"})
+        self.assertEqual(attention_changes(self.db)["items"][0]["priority_source"], "rules")
+
+    def test_compact_package_accepts_only_known_fields_and_keeps_detail_selectable(self):
+        kit = analysis_package(self.db, "101", schema_version="1.2")
         fields = kit["response_schema"]["properties"]["fields"]
         self.assertEqual(set(fields["properties"]), {"summary", "symptoms", "cause", "resolutions", "cautions"})
         self.assertEqual(fields["required"], [])
@@ -67,7 +115,7 @@ class AnalysisTest(unittest.TestCase):
         with self.assertRaises(AnalysisError):
             review_field(self.db, "101", {"analysis_id": saved["analysis_id"], "field": "impact",
                                           "status": "confirmed", "note": ""})
-        detail = analysis_package(self.db, "101", detail=("classification", "importance", "reproducibility"))
+        detail = analysis_package(self.db, "101", schema_version="1.2", detail=("classification", "importance", "reproducibility"))
         self.assertIn("category_catalog", detail["input"])
         selected = detail["response_schema"]["properties"]["fields"]["properties"]
         self.assertTrue({"article_types", "importance", "reproducibility"} <= selected.keys())

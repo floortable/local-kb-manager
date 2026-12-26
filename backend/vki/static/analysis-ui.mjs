@@ -9,6 +9,7 @@ const importanceReasons = {
   time_sensitive_action: "期限付きの対応", reference_value: "参考情報としての価値", other: "その他",
 };
 const captions = {
+  priority: "優先度", change: "何が変わったか", audience: "影響を受ける対象", reason: "注目理由",
   severity: "重大度", technical_effects: "技術的な影響", affected_scope: "影響範囲", business_impact: "業務影響",
   rationale: "判断理由", frequency: "頻度", description: "説明", certainty: "確度", relationship: "条件の関係",
   items: "条件", affected: "対象版", fixed: "修正済み版", excluded: "対象外の版", error_text: "エラー文字列",
@@ -16,7 +17,7 @@ const captions = {
   rollback: "戻し方", identifier: "番号", relation: "関係", type: "種別", level: "重要度", reason_codes: "評価の理由",
 };
 const choices = {
-  level: importanceLevels, reason_codes: importanceReasons,
+  priority: {high: "高", other: "通常"}, level: importanceLevels, reason_codes: importanceReasons,
   severity: {critical: "重大", high: "高", medium: "中", low: "低", unknown: "不明"},
   frequency: {consistent: "条件下で毎回", intermittent: "断続的", rare: "まれ", not_reproduced: "再現できないと記載"},
   certainty: {confirmed: "確定", suspected: "原因候補"},
@@ -151,29 +152,8 @@ function resultForm(base, version, reload) {
   repair.wrapper.hidden = true;
   let responseSchema;
   const message = feedback();
-  const detail = node("details", null, "analysis-detail-options");
-  detail.append(node("summary", "詳細分析の項目を選ぶ"));
-  const options = node("div", null, "analysis-detail-choices");
-  const groups = [
-    ["classification", "分類"], ["impact", "影響度"], ["importance", "重要度"],
-    ["reproducibility", "再現性・発生条件"], ["procedures", "詳細手順・回避策"],
-    ["security", "セキュリティ参照"],
-  ];
-  const defaultDetails = new Set(["classification", "impact", "importance", "reproducibility"]);
-  const selections = groups.map(([key, label]) => {
-    const wrapper = node("label");
-    const checkbox = node("input");
-    checkbox.type = "checkbox";
-    checkbox.value = key;
-    checkbox.checked = defaultDetails.has(key);
-    wrapper.append(checkbox, label);
-    options.append(wrapper);
-    return checkbox;
-  });
-  detail.append(options);
-  async function prepareKit(selected) {
+  const prepare = action("分析用データを取得", message, async () => {
     const params = new URLSearchParams({version});
-    if (selected.length) params.set("detail", selected.join(","));
     const pack = await request(base + "-kit?" + params, {token: token.input.value.trim()});
     responseSchema = pack.response_schema;
     prompt.input.value = pack.prompt_text;
@@ -181,9 +161,7 @@ function resultForm(base, version, reload) {
     prompt.input.focus();
     prompt.input.select();
     message.textContent = "選択したテキストをコピーし、利用を許可されたAIに貼り付けてください。";
-  }
-  const prepare = action("分析用データを取得", message, () =>
-    prepareKit(selections.filter(input => input.checked).map(input => input.value)));
+  });
   const save = action("分析結果を取り込む", message, async () => {
     const raw = response.input.value;
     repair.wrapper.hidden = true;
@@ -219,8 +197,8 @@ function resultForm(base, version, reload) {
     await reload(result.analysis_id);
   });
   box.append(node("summary", "分析用データの取得と回答の取り込み"), token.wrapper,
-    node("p", "概要などの基本項目と、選択した追加項目を一度に依頼します。初期設定では分類・影響度・重要度・再現性も含みます。", "meta"),
-    detail, prepare, prompt.wrapper, model.wrapper, response.wrapper, save, message, repair.wrapper);
+    node("p", "検索と更新確認に使う概要・検索補助・注目理由を取得します。注目理由が「高」の更新は注目KBに追加されます。", "meta"),
+    prepare, prompt.wrapper, model.wrapper, response.wrapper, save, message, repair.wrapper);
   return box;
 }
 
@@ -395,9 +373,6 @@ export async function mountAnalysis(panel, number, version) {
       if (analysis.fields[name]) grid.append(fieldCard(base, analysis, name, label, review.input, load));
     }
     result.replaceChildren(state, grid);
-    if (!analysis.fields.importance) {
-      result.insertBefore(node("p", "この回答には重要度がありません。「詳細分析の項目を選ぶ」で重要度が選択されていることを確認し、同じ取得ボタンで再分析できます。根拠がない項目は省略されます。", "meta"), grid);
-    }
     if (analysis.category_candidates.length) result.append(candidatePanel(analysis, labels, review.input, load));
   }
   panel.append(resultForm(base, version, load), chooser, result);

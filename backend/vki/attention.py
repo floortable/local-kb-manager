@@ -95,11 +95,25 @@ def attention_changes(db, days="30", priority="high", page="1", *, now=None):
                ) ELSE 0 END AS recovered,
                (SELECT group_concat(p.product_name, '、') FROM article_products p
                 WHERE p.version_id=v.id AND p.origin='official') AS products,
+               CASE WHEN (SELECT r.status FROM kb_analysis_reviews r WHERE r.analysis_id=k.id
+                           AND r.field='attention' ORDER BY r.id DESC LIMIT 1) IS NOT 'incorrect'
+                 THEN coalesce(
+                     (SELECT r.replacement_json FROM kb_analysis_reviews r WHERE r.analysis_id=k.id
+                      AND r.field='attention' AND r.replacement_json IS NOT NULL ORDER BY r.id DESC LIMIT 1),
+                     json_extract(k.result_json, '$.fields.attention')
+                 ) END AS ai_attention,
                (SELECT substr(s.text, 1, 240) FROM article_sections s WHERE s.version_id=v.id
                  AND lower(s.heading) IN ('environment', '環境', '対象環境')
                  AND length(trim(s.text)) > 0 ORDER BY s.position LIMIT 1) AS environment
         FROM fetch_events f LEFT JOIN article_changes c ON c.fetch_id=f.id
         LEFT JOIN article_versions v ON v.id=c.to_version_id
+        LEFT JOIN kb_analyses k ON k.id=(
+            SELECT analysis.id FROM kb_analyses analysis
+            WHERE analysis.version_id=c.to_version_id AND analysis.schema_version='1.3'
+              AND json_extract(analysis.result_json, '$.attention_event_id')=cast(c.id AS TEXT)
+              AND json_type(analysis.result_json, '$.fields.attention')='object'
+            ORDER BY analysis.id DESC LIMIT 1
+        )
         WHERE f.ingested_at>=? AND f.ingested_at<? AND ((c.id IS NOT NULL AND (c.kind <> 'metadata' OR c.diff_json <> '{{}}')) OR f.error IS NOT NULL)
         ORDER BY f.ingested_at DESC, f.id DESC
     """, (window[1], *window)):
@@ -113,6 +127,7 @@ def attention_changes(db, days="30", priority="high", page="1", *, now=None):
         latest = events[0]
         current = next((row for row in events if row["public_id"]), latest)
         possible = []
+        ai_high = {}
         for row in events:
             if row["error"]:
                 continue
@@ -120,6 +135,11 @@ def attention_changes(db, days="30", priority="high", page="1", *, now=None):
                 assessment = assess(row["kind"], row["title"], json.loads(row["diff_json"]))
             except (ValueError, TypeError, AttributeError):
                 assessment = ("pending", "保存済み差分を読めませんでした。", "差分を確認してください。")
+            if row["ai_attention"]:
+                claim = json.loads(row["ai_attention"])
+                if claim.get("status") == "known" and claim["value"].get("priority") == "high":
+                    ai_high[row["id"]] = claim["value"]
+                    assessment = ("high", claim["value"]["change"], claim["value"]["reason"])
             possible.append((assessment, row))
         unresolved = bool(latest["error"]) or any(result[0] == "pending" for result, _ in possible)
         marked = next((pair for pair in possible if pair[0][0] == "high"), None)
@@ -137,11 +157,13 @@ def attention_changes(db, days="30", priority="high", page="1", *, now=None):
             counts["other"] += 1
             assessment, evidence = possible[0]
         state, change, reason = assessment
+        ai = ai_high.get(evidence["id"])
         if priority == "all" or priority == state or (priority == "pending" and unresolved):
             items.append({
                 "article_number": current["article_number"], "version_id": evidence["public_id"] or current["public_id"],
                 "title": evidence["title"] or current["title"], "kind": evidence["kind"], "priority": state,
-                "change": change, "impact": " / ".join(filter(None, (
+                "change": change, "priority_source": "analysis" if ai else "rules",
+                "impact": (ai["audience"] if ai else None) or " / ".join(filter(None, (
                     evidence["products"], brief(evidence["environment"]) if evidence["environment"] else None,
                 ))) or "対象を特定できません",
                 "reason": reason, "observed_at": evidence["ingested_at"], "pending": unresolved,

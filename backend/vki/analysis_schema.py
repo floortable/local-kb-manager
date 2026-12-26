@@ -1,8 +1,8 @@
 """The portable response contract and its dependency-free subset validator."""
 import re
 
-SCHEMA_VERSION = "1.2"
-PROMPT_VERSIONS = {"1.0": "1", "1.1": "2", "1.2": "3"}
+SCHEMA_VERSION = "1.3"
+PROMPT_VERSIONS = {"1.0": "1", "1.1": "2", "1.2": "3", "1.3": "4"}
 PROMPT_REVISION = PROMPT_VERSIONS[SCHEMA_VERSION]
 AXES = ("article_types", "products", "components", "features", "technical_categories")
 CORE_FIELDS = ("summary", "symptoms", "cause", "resolutions", "cautions")
@@ -15,6 +15,7 @@ DETAIL_GROUPS = {
     "security": ("security_references",),
 }
 LABELS = {
+    "search_terms": "検索補助", "attention": "注目理由",
     "summary": "概要", "article_types": "記事種別", "products": "関連製品", "components": "コンポーネント",
     "features": "機能", "technical_categories": "技術カテゴリ", "symptoms": "症状",
     "conditions": "発生条件", "scope": "対象・修正済みの版", "cause": "原因", "impact": "影響度",
@@ -44,10 +45,10 @@ def structure(**fields):
     return {"type": "object", "properties": fields, "required": list(fields), "additionalProperties": False}
 
 
-def response_schema(version_id, sections, categories, *, review=False, schema_version=SCHEMA_VERSION, detail=None):
+def response_schema(version_id, sections, categories, *, review=False, schema_version=SCHEMA_VERSION, detail=None, attention_event=None):
     if not isinstance(schema_version, str) or schema_version not in PROMPT_VERSIONS:
         raise AnalysisError("未対応の schema_version です")
-    compact = schema_version == "1.2"
+    compact = schema_version in {"1.2", "1.3"}
     evidence = (sequence(structure(section_id=text(80), quote=text(400)), 4) if compact else
                 sequence(structure(section_id=choices(*sections), quote=text(800)), 12))
     # Every nullable value is checked by the server's state/evidence rules as well.
@@ -59,6 +60,24 @@ def response_schema(version_id, sections, categories, *, review=False, schema_ve
             origin=choices("explicit", "inferred", "human", None) if review else choices("explicit", "inferred", None),
             value=value, evidence=evidence,
         )
+
+    if schema_version == "1.3":
+        states = ("known", "unknown", "not_applicable") if review else ("known",)
+        fields = structure(
+            summary=claim(text(300), states=states),
+            search_terms=claim(sequence(text(65), limit=6, minimum=1), states=states),
+            attention=claim(structure(
+                priority=choices("high", "other"), change=text(220), audience=text(160), reason=text(220),
+            ), states=states),
+        )
+        if attention_event is None:
+            fields["properties"].pop("attention")
+        fields.update(required=["summary"], minProperties=1)
+        schema = structure(
+            schema_version=choices(schema_version), prompt_revision=choices(PROMPT_VERSIONS[schema_version]),
+            article_version_id=choices(version_id), attention_event_id=choices(attention_event), fields=fields,
+        )
+        return {"$schema": "https://json-schema.org/draft/2020-12/schema", **schema}
 
     categories_by_axis = {axis: [entry["id"] for entry in categories if entry["axis"] == axis] for axis in AXES}
     fields = {

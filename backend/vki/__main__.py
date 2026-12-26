@@ -32,7 +32,7 @@ from .views import article, inventory, overview
 from .attention import attention_changes
 
 DB = Path(os.environ.get("VKI_DB", "data/database/vki.sqlite3"))
-SCHEMA = 14
+SCHEMA = 15
 STATIC = Path(__file__).with_name("static")
 ANALYSIS_ROUTE = re.compile(r"/api/v1/articles/([0-9]{1,32})/(analysis-kit|analysis(?:/review)?)")
 CATEGORY_ROUTE = "/api/v1/analysis/categories"

@@ -23,7 +23,7 @@ curl -fsS -H "Authorization: Bearer $VKI_ANALYSIS_TOKEN" "$LOCAL_KB_URL/api/v1/a
 
 `GET /api/v1/articles/{number}/analysis-kit` は、`prompt`、`prompt_revision`、対象版の記事とセクションを含む `input`、JSON Schemaの `response_schema`、コピペ用の `prompt_text`、回答の `submit_path` を返します。構造化出力に対応したAIには、指示と入力データ、回答Schemaを個別に渡せます。`?version=<版ID>` を付ければ過去版を指定できます。
 
-通常のキットはSchema 1.2で、概要・症状・原因・対処・注意点のうち、本文で裏付けられる項目だけを要求します。詳細分析は `detail=classification,impact,importance,reproducibility,procedures,security` から必要な値だけをカンマ区切りで指定します。分類を選んだときだけカテゴリ台帳が入力に加わります。旧形式が必要な場合は `schema_version=1.1` を指定できます。
+通常のキットはSchema 1.3です。概要、検索に使う短い言い換え、注目理由を依頼します。記事の新着・内容変更が記録されている場合は、変更IDと、更新なら追加・削除された部分を入力に含めます。変更の引用は `change-added` または `change-removed` に紐づけます。注目理由が「高」の場合だけ、該当変更を「注目KB」の高判定に加えます。既存ルールによる高判定は取り消しません。旧形式のクライアントは `schema_version=1.1` または `schema_version=1.2` を明示できます。
 
 AIが返した回答を `analysis-result.json` に保存し、ラッパーを付けず送信します。
 
@@ -43,7 +43,7 @@ curl -fsS -H "Authorization: Bearer $VKI_ANALYSIS_TOKEN" -H 'Content-Type: appli
 
 ## 回答の仕様
 
-ルートの必須項目は `schema_version`、`prompt_revision`、`article_version_id`、`fields` です。Schema 1.2では不明・該当なしの項目を省略し、`fields` に少なくとも1項目を入れます。`category_suggestions` は分類を選んだ場合の任意項目です。旧形式では `category_suggestions` と各分析項目が必須です。分析日時はサーバーの受付日時で、モデルの推論時刻ではありません。
+Schema 1.3のルートの必須項目は `schema_version`、`prompt_revision`、`article_version_id`、`attention_event_id`、`fields` です。版IDと変更IDはキットのスキーマ通りに返します。変更がない場合は `attention_event_id` に `null` を返します。 `fields.summary` のみ必須で、`search_terms` と `attention` は裏付けがある場合だけ記載します。登録した検索補助語は自動検索で原文候補がない場合とハイブリッド検索で利用されます。分析日時はサーバーの受付日時です。以下は旧形式にも含まれる状態の説明です。
 
 | 状態 | 値と根拠 |
 | --- | --- |
@@ -57,7 +57,7 @@ curl -fsS -H "Authorization: Bearer $VKI_ANALYSIS_TOKEN" -H 'Content-Type: appli
 
 `fields.importance` は「見落とすと判断や対応がどれだけ変わるか」の評価です。障害発生時の影響度 `impact` や再現性 `reproducibility` とは別に保持します。`known` の場合は `level`（`critical` / `high` / `medium` / `low`）、1件以上の `reason_codes`、判断理由 `rationale`、根拠の引用が必要です。根拠がなければ `unknown` にします。
 
-重大で再現しやすい障害は高評価の候補です。サポートポリシーの変更、EOL、契約条件、移行期限が運用上の判断を変える記事も、障害の記載がなくても高評価の候補になります。記事詳細では重要度・複数の理由・説明をレビューできます。詳細分析で「重要度」を選ぶと、Schema 1.2でも評価できます。既存の1.0と1.1の結果は引き続き表示・再送できます。
+重大で再現しやすい障害は高評価の候補です。サポートポリシーの変更、EOL、契約条件、移行期限が運用上の判断を変える記事も、障害の記載がなくても高評価の候補になります。記事詳細では重要度・複数の理由・説明をレビューできます。Schema 1.2の項目選択は旧APIで引き続き使えます。現行画面で新しく取得するキットでは、記事全般の重要度に代わって、今回の新着・更新を確認すべき理由を判定します。既存の結果は引き続き表示・再送できます。
 
 ## 人による確認と分類管理
 
