@@ -328,7 +328,7 @@ header { background: #141b2d; }
   .knowledge-preview { display: none; }
 }
 @media (prefers-color-scheme: dark) {
-  :root:has(.knowledge-workspace) {
+  :root {
     color-scheme: dark;
     background: #111827;
     color: #f1f5f9;
@@ -338,15 +338,19 @@ header { background: #141b2d; }
     --accent: #b4bcff;
     --accent-dark: #c7ceff;
   }
-  .knowledge-workspace :is(input:not([type="range"]), select, textarea, .filter-block,
+  :root :is(input:not([type="range"]), select, textarea, .filter-block,
     .filter-toggle, .pagination a, .filter-chip, .update-bucket:hover, .product-choice:hover,
     .product-choice:has(input:checked)) {
     background: var(--surface);
     color: inherit;
     border-color: var(--border);
   }
-  .knowledge-workspace button { color: #141b2d; }
-  .knowledge-workspace :is(.preview-tabs button[aria-pressed="false"], .text-button, .update-bucket) { color: var(--accent); }
+  button, .download-button, .download-button:hover { color: #141b2d; }
+  pre.diff { background: #27364c; }
+  .error { color: #fda4af; }
+  .kb-id { background: #303958; color: #d6dcff; }
+  .activity-kind { background: #24463f; color: #b6f0d9; }
+  :root :is(.preview-tabs button[aria-pressed="false"], .text-button, .update-bucket) { color: var(--accent); }
   .knowledge-list .search-result:has([aria-current="true"]) { background: #303958; }
 }
 
