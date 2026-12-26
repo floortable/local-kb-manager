@@ -4,6 +4,7 @@ from datetime import date
 from string import ascii_lowercase, digits
 from uuid import uuid4
 
+from .analyses import analysis_summaries
 from .normalize import fetched
 from .semantic import EMBEDDING_REVISION, MIN_SIMILARITY, SOURCE_KIND, SOURCE_REVISION, similarity_function
 
@@ -347,10 +348,15 @@ def search(db, q="", mode="auto", product="", fetched_from="", fetched_to="",
                 WHERE a.article_number IN ({placeholders}) AND article_fts MATCH ?
             """, (start, end, start, end, *numbers, keyword_query))
         }
+    summaries = analysis_summaries(db, [row["version_id"] for row in rows])
     items = []
     for row in rows:
         item = dict(row)
-        summary = " ".join((item.pop("summary") or "").split())
+        original_summary = item.pop("summary")
+        analyzed_summary = summaries.get(item["version_id"])
+        summary = " ".join((analyzed_summary or original_summary or "").split())
+        if analyzed_summary:
+            item["summary_source"] = "analysis"
         item["summary"] = summary if len(summary) <= 260 else summary[:259].rstrip() + "…"
         excerpt = item.pop("body_hit")
         title_excerpt = item.pop("title_hit")

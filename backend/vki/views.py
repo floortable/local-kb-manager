@@ -3,6 +3,7 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 
+from .analyses import analysis_summaries
 from .search import KB_UPDATE_DAY, KB_UPDATE_ORDER
 from .sources import chrome_pending_count, source_totals
 
@@ -136,6 +137,7 @@ def article(db, number, version_id=None):
         "first_seen_at": record["first_seen_at"],
         "current_version_id": record["current_version_id"],
         "version": info,
+        "analysis_summary": analysis_summaries(db, [version["public_id"]]).get(version["public_id"]),
         "versions": versions,
         "changes": changes,
         "sections": rows(db, "SELECT heading,text FROM article_sections WHERE version_id=? ORDER BY position", key),

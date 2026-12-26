@@ -27,6 +27,7 @@ class ImportTest(unittest.TestCase):
         self.db.executescript((ROOT / "backend/vki/001.sql").read_text())
         self.db.executescript((ROOT / "backend/vki/005.sql").read_text())
         self.db.executescript((ROOT / "backend/vki/006.sql").read_text())
+        self.db.executescript((ROOT / "backend/vki/009.sql").read_text())
         self.db.executescript((ROOT / "backend/vki/012.sql").read_text())
         self.db.executescript((ROOT / "backend/vki/013.sql").read_text())
         self.addCleanup(self.db.close)

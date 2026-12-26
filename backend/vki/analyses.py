@@ -157,6 +157,36 @@ def submit_analysis(db, number, result, model=None):
         return {"analysis_id": key, "validation_status": "validated", "duplicate": False}
 
 
+def analysis_summaries(db, version_ids):
+    """Return usable summaries for the requested article versions only."""
+    if not version_ids:
+        return {}
+    placeholders = ",".join("?" for _ in version_ids)
+    rows = db.execute(f"""
+        SELECT v.public_id, json_extract(k.result_json, '$.fields.summary') AS original,
+               (SELECT r.status FROM kb_analysis_reviews r
+                WHERE r.analysis_id=k.id AND r.field='summary' ORDER BY r.id DESC LIMIT 1) AS review_status,
+               (SELECT r.replacement_json FROM kb_analysis_reviews r
+                WHERE r.analysis_id=k.id AND r.field='summary' AND r.replacement_json IS NOT NULL
+                ORDER BY r.id DESC LIMIT 1) AS replacement
+        FROM article_versions v JOIN kb_analyses k ON k.id=(
+            SELECT a.id FROM kb_analyses a
+            WHERE a.version_id=v.id AND json_type(a.result_json, '$.fields.summary')='object'
+            ORDER BY a.id DESC LIMIT 1
+        )
+        WHERE v.public_id IN ({placeholders})
+    """, tuple(version_ids))
+    summaries = {}
+    for version_id, original, review_status, replacement in rows:
+        if review_status == "incorrect":
+            continue
+        claim = json.loads(replacement or original)
+        value = claim.get("value")
+        if claim.get("status") == "known" and isinstance(value, str) and value.strip():
+            summaries[version_id] = value.strip()
+    return summaries
+
+
 def analysis_result(db, number, version_id=None, analysis_id=None):
     version, _ = load_input(db, number, version_id)
     runs = [dict(row) for row in db.execute("""

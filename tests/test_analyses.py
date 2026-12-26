@@ -10,6 +10,8 @@ from vki.analyses import (
 )
 from vki.analysis_schema import AnalysisError
 from vki.importer import scan
+from vki.search import search
+from vki.views import article
 
 
 class AnalysisTest(unittest.TestCase):
@@ -70,6 +72,31 @@ class AnalysisTest(unittest.TestCase):
         selected = detail["response_schema"]["properties"]["fields"]["properties"]
         self.assertTrue({"article_types", "importance", "reproducibility"} <= selected.keys())
         self.assertTrue({"impact", "procedures"}.isdisjoint(selected))
+
+    def test_search_uses_version_matched_analysis_summary_and_review(self):
+        saved = submit_analysis(self.db, "101", self.result)
+        hit = search(self.db, "service")["items"][0]
+        self.assertEqual(hit["summary_source"], "analysis")
+        self.assertEqual(hit["summary"], "サービスが停止します。")
+        self.assertTrue(any(part["match"] for part in hit["body_match"]))
+
+        replacement = {**self.result["fields"]["summary"], "value": "確認済みのサービス停止。"}
+        reviewed = review_field(self.db, "101", {
+            "analysis_id": saved["analysis_id"], "field": "summary", "status": "corrected",
+            "note": "表現を更新", "replacement": replacement,
+        })
+        self.assertEqual(article(self.db, "101")["analysis_summary"], replacement["value"])
+        self.assertEqual(search(self.db, "service")["items"][0]["summary"], replacement["value"])
+        review_field(self.db, "101", {
+            "analysis_id": saved["analysis_id"], "field": "summary", "status": "incorrect",
+            "note": "再確認が必要", "base_review_id": reviewed["review_id"],
+        })
+        self.assertNotIn("summary_source", search(self.db, "service")["items"][0])
+        self.assertIsNone(article(self.db, "101")["analysis_summary"])
+
+        self.record.update(fetchedAt="2026-02-01T00:00:00Z", body="Issue\nNew service symptoms.")
+        self.import_article()
+        self.assertNotIn("summary_source", search(self.db, "service")["items"][0])
 
     def test_raw_json_round_trip_and_version_isolation(self):
         self.assertIn(self.version, self.package["prompt_text"])

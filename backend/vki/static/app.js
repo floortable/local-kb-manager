@@ -1044,7 +1044,12 @@ function renderResults(root, params, {items, page, has_more: hasMore, total_page
     card.append(title);
     const excerpt = item.body_match || [];
     if (item.summary) {
-      card.append(element("p", item.summary, "result-summary"));
+      const summary = element("p", null, "result-summary");
+      if (item.summary_source === "analysis") {
+        summary.append(element("span", "AI分析の概要", "analysis-summary-label"), " ");
+      }
+      summary.append(item.summary);
+      card.append(summary);
     }
     if (excerpt.length) {
       const context = element("div", null, "result-context");
@@ -1191,6 +1196,11 @@ async function articleScreen(root, params, signal) {
   if (!signal) root.append(back);
   root.append(heading);
   const body = panel("本文");
+  if (data.analysis_summary) {
+    const summary = element("section", null, "article-analysis-summary");
+    summary.append(element("h3", "AI分析の概要"), element("p", data.analysis_summary));
+    body.append(summary);
+  }
   for (const section of data.sections) {
     if (section.heading) body.append(element("h3", section.heading));
     body.append(element("pre", section.text));

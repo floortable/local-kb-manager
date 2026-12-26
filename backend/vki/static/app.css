@@ -285,6 +285,20 @@ header { background: #141b2d; }
   margin: .4rem 0 0;
   font-size: .9rem;
 }
+.analysis-summary-label {
+  color: var(--accent-dark);
+  font-size: .78rem;
+  font-weight: 700;
+  margin-inline-end: .3rem;
+}
+.article-analysis-summary {
+  margin-block-end: 1rem;
+  padding: .65rem .9rem;
+  border-inline-start: 3px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 6%, var(--surface));
+}
+.article-analysis-summary h3, .article-analysis-summary p { margin: .25rem 0; }
+.article-analysis-summary p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .knowledge-list .result-context {
   margin-top: .6rem;
   padding: .4rem .65rem;
