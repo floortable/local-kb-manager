@@ -23,6 +23,34 @@ curl http://127.0.0.1:8080/readyz
 
 取り込み済みJSONを自動で `Archive/` に移す場合は、通常の起動コマンドに `-f compose.yaml -f compose.archive.yaml` を付けます。これは `.env` の設定項目ではありません。ディレクトリの準備と起動コマンドは [自動アーカイブの手順](#ubuntuで取り込み済みjsonをアーカイブ) を参照してください。
 
+## 既存環境のDBマイグレーション
+
+既存環境では、更新後に **`docker compose up -d --build`** を実行すると、Composeの `migrate` サービスがSQLiteの未適用マイグレーションを順に実行します。Web、Importer、意味検索のIndexerは、マイグレーションが正常に完了してから起動します。再取得機能にはスキーマ **13以上** が必要です。
+
+### 更新と事前バックアップ
+
+1. リポジトリのディレクトリで作業します。現在の `.env` とDBの保存先を使い、`VKI_DATABASE_DIR`、`VKI_UID`、`VKI_GID` の指定を維持してください。
+2. `docker compose stop` でサービスを停止します。別プロセスからDBに書き込んでいる場合は、それも止めます。DBディレクトリ全体を別の場所へバックアップします。既定は `./data/database` です。設定を変えている場合は、`VKI_DATABASE_DIR` が指すディレクトリをバックアップしてください。SQLiteの補助ファイルやキューも含めて保存します。
+3. 更新後のコードで起動し、ログと応答を確認します。
+
+```sh
+git pull --ff-only
+docker compose up -d --build
+docker compose ps -a
+docker compose logs migrate
+curl -fsS http://127.0.0.1:8080/readyz
+```
+
+意味検索や自動アーカイブを使っている環境では、停止・起動・確認の各Composeコマンドに、普段と同じ `-f` オプションを付けてください。例えば意味検索を使う環境の起動は `docker compose -f compose.yaml -f compose.semantic.yaml up -d --build` です。ポートを変更している場合は `/readyz` のURLも合わせます。
+
+`docker compose ps -a` で `migrate` が `Exited (0)`、`/readyz` がHTTP 200なら更新完了です。スキーマ番号は、起動したWebコンテナで次のように確認できます。
+
+```sh
+docker compose exec -T kb-web python -c 'from vki.__main__ import connect, schema_version; db = connect(read_only=True); print(schema_version(db)); db.close()'
+```
+
+起動前にマイグレーションだけを実行する場合は、サービスを停止した状態で `docker compose run --rm --build migrate` を実行します。成功後に通常の `up -d --build` に進みます。同じスキーマへの再実行は適用済みの変更を飛ばします。失敗時は `docker compose logs migrate` でエラーを確認し、DBディレクトリを削除せずに原因を解消してから再実行してください。
+
 ## プロキシが必要なUbuntu
 
 最初に `docker pull python:3.13-slim` を試し、ベースイメージを取得できるか確認します。UbuntuのシェルやComposeの `.env` にプロキシを設定していても、Dockerデーモンは別プロセスです。通常のrootful Docker Engineでは、管理者が既存の `/etc/docker/daemon.json` に次の設定をマージします。接続先は環境に合う値に置き換えてください。
@@ -347,7 +375,7 @@ APIは `Authorization: Bearer <token>` とJSON本文 `{"number":"123"}` を受�
 
 記事詳細または検索のプレビューで「再取得」を選び、共有キューのトークンで依頼します。トップ画面の「Chromeで再取得するKB」に表示された原文リンクを、本文取得モードに設定した拡張機能のあるChromeで開いてください。拡張機能の「本文を再取得」から、その場で取り込み直すこともできます。同じKBの依頼は一つにまとまり、正常に取り込まれるか、同じ内容を確認すると一覧から消えます。既存版の更新日時を確認できない場合は上書きせず、依頼を維持します。
 
-Wolkenの記事タイトルは記事見出しを優先して取得します。サイト共通のタイトルだけが見つかった場合は登録を見送ります。すでに誤ったタイトルで保存したKBは、拡張機能を2.1.2以降へ更新してから取り込み直してください。
+サーバーを更新する際は [既存環境のDBマイグレーション](#既存環境のdbマイグレーション) を参照してください。Wolkenの記事タイトルは記事見出しを優先して取得します。サイト共通のタイトルだけが見つかった場合は登録を見送ります。すでに誤ったタイトルで保存したKBは、拡張機能を2.1.2以降へ更新してから取り込み直してください。
 
 #### 本文から関連KBをキューに追加
 
