@@ -159,11 +159,13 @@ function resultForm(base, version, reload) {
     ["reproducibility", "再現性・発生条件"], ["procedures", "詳細手順・回避策"],
     ["security", "セキュリティ参照"],
   ];
+  const defaultDetails = new Set(["classification", "impact", "importance", "reproducibility"]);
   const selections = groups.map(([key, label]) => {
     const wrapper = node("label");
     const checkbox = node("input");
     checkbox.type = "checkbox";
     checkbox.value = key;
+    checkbox.checked = defaultDetails.has(key);
     wrapper.append(checkbox, label);
     options.append(wrapper);
     return checkbox;
@@ -182,12 +184,6 @@ function resultForm(base, version, reload) {
   }
   const prepare = action("分析用データを取得", message, () =>
     prepareKit(selections.filter(input => input.checked).map(input => input.value)));
-  const prepareRatings = action("分類・影響度・重要度・再現性付きで取得", message, () => {
-    const selected = ["classification", "impact", "importance", "reproducibility"];
-    return prepareKit(selected);
-  });
-  const prepareActions = node("div", null, "analysis-actions");
-  prepareActions.append(prepare, prepareRatings);
   const save = action("分析結果を取り込む", message, async () => {
     const raw = response.input.value;
     repair.wrapper.hidden = true;
@@ -223,8 +219,8 @@ function resultForm(base, version, reload) {
     await reload(result.analysis_id);
   });
   box.append(node("summary", "分析用データの取得と回答の取り込み"), token.wrapper,
-    node("p", "通常分析は概要・症状・原因・対処・注意点のうち、本文で確認できる項目を回答します。", "meta"),
-    prepareActions, detail, prompt.wrapper, model.wrapper, response.wrapper, save, message, repair.wrapper);
+    node("p", "概要などの基本項目と、選択した追加項目を一度に依頼します。初期設定では分類・影響度・重要度・再現性も含みます。", "meta"),
+    detail, prepare, prompt.wrapper, model.wrapper, response.wrapper, save, message, repair.wrapper);
   return box;
 }
 
@@ -400,7 +396,7 @@ export async function mountAnalysis(panel, number, version) {
     }
     result.replaceChildren(state, grid);
     if (!analysis.fields.importance) {
-      result.insertBefore(node("p", "この回答には重要度が含まれていません。評価を依頼するには「分類・影響度・重要度・再現性付きで取得」で再分析してください。根拠が見つからない項目は省略されます。", "meta"), grid);
+      result.insertBefore(node("p", "この回答には重要度がありません。「詳細分析の項目を選ぶ」で重要度が選択されていることを確認し、同じ取得ボタンで再分析できます。根拠がない項目は省略されます。", "meta"), grid);
     }
     if (analysis.category_candidates.length) result.append(candidatePanel(analysis, labels, review.input, load));
   }
