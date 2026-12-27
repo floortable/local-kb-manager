@@ -177,9 +177,12 @@ def validate_shape(value, schema, path="result"):
 
 
 def check_evidence(evidence, sections, path):
-    for item in evidence:
-        if item["quote"] not in sections.get(item["section_id"], ""):
-            raise AnalysisError(f"{path}: 引用が指定セクションの原文に見つかりません")
+    for index, item in enumerate(evidence):
+        quote, section_id = item["quote"], item["section_id"]
+        if quote not in sections.get(section_id, ""):
+            matches = [key for key, text in sections.items() if quote in text]
+            hint = f"。引用が見つかった section_id: {matches[0]}" if len(matches) == 1 else ""
+            raise AnalysisError(f"{path}.evidence[{index}]: 引用が指定セクションの原文に見つかりません{hint}")
 
 
 def check_claim(name, claim, sections):

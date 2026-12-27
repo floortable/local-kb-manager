@@ -17,6 +17,25 @@ class AnalysisJSONTest(unittest.TestCase):
         self.assertEqual(result["body"], '"quoted" \\path \r\n')
         self.assertEqual(fixes, [])
 
+    def test_repairs_wrapped_lines_and_unescaped_evidence_quotes_without_altering_value(self):
+        slash_newline = bytes([92, 13, 10])
+        raw = slash_newline.join([
+            b'{', b'  "evidence": [', b'    {',
+            b'      "quote": "Error "Step example failed"" ,', b'    },', b'  ]', b'}',
+        ])
+        result, fixes = parse_analysis_json(raw)
+        self.assertEqual(result, {"evidence": [{"quote": 'Error "Step example failed"'}]})
+        self.assertEqual(fixes, ["trailing_commas", "line_continuations", "unescaped_evidence_quotes"])
+
+    def test_does_not_repair_ambiguous_evidence_or_backslashes_in_strings(self):
+        for raw in (
+            b'{\n"quote":"Unclosed "quote"\n}',
+            b'{\n"quote":"line' + bytes([92, 10]) + b'break"\n}',
+            b'{\n"quote":"one","other":"two "quoted""\n}',
+        ):
+            with self.subTest(raw=raw), self.assertRaises(AnalysisJSONError):
+                parse_analysis_json(raw)
+
     def test_rejects_invalid_escape_and_reports_original_fenced_coordinates(self):
         fence = b"\x60" * 3
         with self.assertRaisesRegex(AnalysisJSONError, "エスケープ") as failure:

@@ -220,7 +220,8 @@ function resultForm(base, version, reload) {
     }
     message.textContent = result.duplicate ? "同じ分析結果が既にあります。" : "分析結果を取り込みました。";
     const labels = {utf8_bom: "UTF-8 BOM", markdown_fence: "Markdownの囲み",
-      trailing_commas: "末尾カンマ", literal_string_whitespace: "文字列内の改行・タブ"};
+      trailing_commas: "末尾カンマ", literal_string_whitespace: "文字列内の改行・タブ",
+      line_continuations: "行末のバックスラッシュ", unescaped_evidence_quotes: "原文引用の二重引用符"};
     if (result.normalizations?.length) {
       message.textContent += " 取り込み時に補正: " + result.normalizations.map(key => labels[key] || key).join("、");
     }
