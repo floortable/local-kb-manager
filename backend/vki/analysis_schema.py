@@ -2,7 +2,7 @@
 import re
 
 SCHEMA_VERSION = "1.3"
-PROMPT_VERSIONS = {"1.0": "1", "1.1": "2", "1.2": "3", "1.3": "5"}
+PROMPT_VERSIONS = {"1.0": "1", "1.1": "2", "1.2": "3", "1.3": "6"}
 PROMPT_REVISION = PROMPT_VERSIONS[SCHEMA_VERSION]
 AXES = ("article_types", "products", "components", "features", "technical_categories")
 LABELS = {
@@ -185,7 +185,7 @@ def check_evidence(evidence, sections, path):
             raise AnalysisError(f"{path}.evidence[{index}]: 引用が指定セクションの原文に見つかりません{hint}")
 
 
-def check_claim(name, claim, sections):
+def check_claim(name, claim, sections, *, require_evidence=True):
     state, value, origin, evidence = (claim[key] for key in ("status", "value", "origin", "evidence"))
     if state in ("unknown", "not_applicable"):
         if value is not None or origin is not None or evidence:
@@ -196,7 +196,7 @@ def check_claim(name, claim, sections):
             raise AnalysisError(f"{name}: なしと明記する場合は value を null にしてください")
     elif value is None or value == [] or origin is None:
         raise AnalysisError(f"{name}: 確認した内容と出所を入力してください")
-    if origin != "human" and not evidence:
+    if require_evidence and origin != "human" and not evidence:
         raise AnalysisError(f"{name}: 原文の根拠が必要です")
     check_evidence(evidence, sections, name)
     if name == "importance" and state == "known" and len(value["reason_codes"]) != len(set(value["reason_codes"])):

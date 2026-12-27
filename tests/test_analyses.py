@@ -6,7 +6,7 @@ from pathlib import Path
 
 from vki.analyses import (
     MissingAnalysisTarget, ReviewConflict, analysis_package, analysis_result, category_catalog,
-    manage_category, review_field, submit_analysis,
+    manage_category, review_field, submit_analysis, submit_text_analysis,
 )
 from vki.analysis_schema import AnalysisError, response_schema
 from vki.attention import attention_changes
@@ -55,12 +55,44 @@ class AnalysisTest(unittest.TestCase):
         (self.root / "article.json").write_text(json.dumps(self.record))
         scan(self.db, self.root, None)
 
+    def test_text_answer_requires_same_kb_and_verifiable_quote(self):
+        answer = ("**KB:** 101\n**概要：** サービス停止の記事。\n検索補助: サービスが止まる；応答停止\n"
+                  "重要度: 高\n変更: サービスが停止する問題。\n対象: 対象環境の運用者\n"
+                  "注目理由: 利用者に影響するため。\n根拠: The service stops.")
+        for invalid in (answer.replace("101", "102"), answer.replace("The service stops.", "A different article."),
+                        answer.rsplit("\n", 1)[0]):
+            with self.subTest(invalid=invalid), self.assertRaises(AnalysisError):
+                submit_text_analysis(self.db, "101", self.version, invalid)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM kb_analyses").fetchone()[0], 0)
+        saved = submit_text_analysis(self.db, "101", self.version, answer)
+        self.assertEqual(saved["normalizations"], [])
+        analysis = analysis_result(self.db, "101")["analysis"]
+        self.assertEqual(analysis["fields"]["summary"]["value"]["value"], "サービス停止の記事。")
+        self.assertEqual(analysis["fields"]["attention"]["value"]["value"]["priority"], "high")
+        self.assertTrue(search(self.db, "サービスが止まる")["items"][0]["analysis_match"])
+        self.assertEqual(attention_changes(self.db)["items"][0]["priority_source"], "analysis")
+
+    def test_text_update_requires_changed_evidence_for_high_priority(self):
+        self.record.update(body=self.record["body"] + "\nKeep a backup before continuing.",
+                           fetchedAt="2026-02-01T00:00:00Z")
+        self.import_article()
+        kit = analysis_package(self.db, "101")
+        current = kit["input"]["article"]["article_version_id"]
+        answer = "KB: 101\n概要: 対象の更新。\n重要度: 高\n根拠: The service stops."
+        saved = submit_text_analysis(self.db, "101", current, answer)
+        self.assertIn("attention_needs_change_evidence", saved["normalizations"])
+        self.assertNotIn("attention", analysis_result(self.db, "101")["analysis"]["fields"])
+        saved = submit_text_analysis(self.db, "101", current,
+                                     answer.replace("The service stops.", "Keep a backup before continuing."))
+        self.assertEqual(saved["normalizations"], [])
+        self.assertIn("attention", analysis_result(self.db, "101")["analysis"]["fields"])
+
     def test_discovery_analysis_feeds_search_and_promotes_only_its_change(self):
         kit = analysis_package(self.db, "101")
         self.assertEqual(set(kit["response_schema"]["properties"]["fields"]["properties"]),
                          {"summary", "search_terms", "attention"})
-        self.assertEqual(kit["prompt_revision"], "5")
-        self.assertIn("軽微な問題は、頻繁というだけで high にしません", kit["prompt"])
+        self.assertEqual(kit["prompt_revision"], "6")
+        self.assertIn("軽微な問題は、頻繁というだけで「高」にしません", kit["prompt"])
         event = kit["input"]["change"]["attention_event_id"]
         self.assertNotIn("category_catalog", kit["input"])
         self.assertEqual(attention_changes(self.db)["counts"]["high"], 1)  # Initial security reference.
@@ -141,7 +173,8 @@ class AnalysisTest(unittest.TestCase):
         self.assertNotIn("summary_source", search(self.db, "service")["items"][0])
 
     def test_raw_json_round_trip_and_version_isolation(self):
-        self.assertIn(self.version, self.package["prompt_text"])
+        self.assertNotIn(self.version, self.package["prompt_text"])
+        self.assertIn("KB: 101", self.package["prompt_text"])
         self.assertNotIn("raw_json", self.package["input"]["article"])
         first = submit_analysis(self.db, "101", self.result, "test-model")
         self.assertEqual(first["validation_status"], "validated")

@@ -152,18 +152,12 @@ function resultForm(base, version, reload) {
   token.input.type = "password";
   token.input.autocomplete = "off";
   token.input.value = analysisToken;
-  const model = control("使用したモデル名（任意）");
-  const prompt = control("AIに渡すプロンプト・記事・回答Schema", node("textarea"));
+  const prompt = control("AIに渡す指示と記事", node("textarea"));
   prompt.input.readOnly = true;
   prompt.input.rows = 7;
   prompt.wrapper.hidden = true;
-  const response = control("AIの回答JSON", node("textarea"));
+  const response = control("AIの回答テキスト", node("textarea"));
   response.input.rows = 7;
-  const repair = control("AIに渡す修復依頼", node("textarea"));
-  repair.input.readOnly = true;
-  repair.input.rows = 7;
-  repair.wrapper.hidden = true;
-  let responseSchema;
   const prepareStatus = feedback();
   const message = feedback();
   const prepare = action("分析用データを取得", prepareStatus, async () => {
@@ -186,7 +180,6 @@ function resultForm(base, version, reload) {
       throw error;
     }
     analysisToken = suppliedToken;
-    responseSchema = pack.response_schema;
     prompt.input.value = pack.prompt_text;
     prompt.wrapper.hidden = false;
     prompt.input.focus();
@@ -195,27 +188,14 @@ function resultForm(base, version, reload) {
   });
   const save = action("分析結果を取り込む", message, async () => {
     const raw = response.input.value;
-    repair.wrapper.hidden = true;
     if (!raw.trim()) throw new Error("AIの回答を貼り付けてください。");
     let result;
     try {
       result = await request(base + "?" + new URLSearchParams({version}), {
-        token: token.input.value.trim(), method: "POST", rawBody: raw, model: model.input.value.trim(),
+        token: token.input.value.trim(), method: "POST", rawBody: raw,
       });
     } catch (error) {
-      if (error.code === "invalid_analysis_json" || error.code === "invalid_analysis") {
-        const position = error.line ? error.line + "行 " + error.column + "列: " : "";
-        const diagnostic = position + error.message;
-        repair.input.value =
-          "以下のKB分析回答を、元のKBと同じ回答Schemaに従う有効なJSONオブジェクトに直してください。\n" +
-          "版ID・原文引用・技術情報は根拠なしに書き換えず、欠けた内容は元のKBから確認してください。" +
-          "内容を確認できない項目はSchemaに従って省略するか、不明として扱ってください。返答はJSONだけにしてください。\n" +
-          "Local KBのエラー: " + diagnostic + "\n" +
-          (responseSchema ? "\n回答Schema:\n" + JSON.stringify(responseSchema) + "\n" : "") +
-          "\n修復対象の回答:\n" + raw;
-        repair.wrapper.hidden = false;
-        throw new Error(diagnostic + " 下の修復依頼をAIに返せます。");
-      }
+      if (error.line) throw new Error(error.line + "行 " + error.column + "列: " + error.message);
       throw error;
     }
     message.textContent = result.duplicate ? "同じ分析結果が既にあります。" : "分析結果を取り込みました。";
@@ -223,14 +203,19 @@ function resultForm(base, version, reload) {
       trailing_commas: "末尾カンマ", literal_string_whitespace: "文字列内の改行・タブ",
       line_continuations: "行末のバックスラッシュ", unescaped_evidence_quotes: "原文引用の二重引用符"};
     if (result.normalizations?.length) {
-      message.textContent += " 取り込み時に補正: " + result.normalizations.map(key => labels[key] || key).join("、");
+      const repairs = result.normalizations.filter(key => Object.hasOwn(labels, key));
+      if (repairs.length) message.textContent += " 取り込み時に補正: " + repairs.map(key => labels[key]).join("、");
+      if (result.normalizations.includes("text_shortened")) message.textContent += " 長い項目を短くしました。";
+      if (result.normalizations.includes("attention_needs_change_evidence")) {
+        message.textContent += " 概要と検索補助を保存しました。今回の変更を示す引用がないため「高」には反映していません。";
+      }
     }
     response.input.value = "";
     await reload(result.analysis_id);
   });
   box.append(node("summary", "分析用データの取得と回答の取り込み"), token.wrapper,
-    node("p", "検索と更新確認に使う概要・検索補助・注目理由を取得します。注目理由が「高」の更新は注目KBに追加されます。", "meta"),
-    prepare, prepareStatus, prompt.wrapper, model.wrapper, response.wrapper, save, message, repair.wrapper);
+    node("p", "分析用データを取得してAIに渡し、返ってきたテキストをそのまま貼り付けます。KB番号と原文の根拠を確認して取り込みます。", "meta"),
+    prepare, prepareStatus, prompt.wrapper, response.wrapper, save, message);
   return box;
 }
 

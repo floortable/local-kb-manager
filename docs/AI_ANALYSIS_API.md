@@ -23,13 +23,22 @@ curl -fsS -H "Authorization: Bearer $VKI_ANALYSIS_TOKEN" "$LOCAL_KB_URL/api/v1/a
 
 `GET /api/v1/articles/{number}/analysis-kit` は、`prompt`、`prompt_revision`、対象版の記事とセクションを含む `input`、JSON Schemaの `response_schema`、コピペ用の `prompt_text`、回答の `submit_path` を返します。構造化出力に対応したAIには、指示と入力データ、回答Schemaを個別に渡せます。`?version=<版ID>` を付ければ過去版を指定できます。
 
-通常のキットはSchema 1.3です。概要、検索に使う短い言い換え、注目理由を依頼します。記事の新着・内容変更が記録されている場合は、変更IDと、更新なら追加・削除された部分を入力に含めます。変更の引用は `change-added` または `change-removed` に紐づけます。注目理由が「高」の場合だけ、該当変更を「注目KB」の高判定に加えます。既存ルールによる高判定は取り消しません。判断時に影響の大きさ、発生条件、再現性を区別し、重大な可能性や運用判断を変える告知を優先します。新しいキットの生成は共通形式のみです。過去の回答は引き続き表示・取り込みできます。
+画面からコピーする `prompt_text` は、KB番号、記事、必要な差分と、次のようなテキストの書き方を含みます。版ID・差分ID・セクションIDはAIに渡しません。内部スキーマを使う既存の連携向けに、レスポンスには `input` と `response_schema` も残しています。
 
-AIが返した回答を `analysis-result.json` に保存し、ラッパーを付けず送信します。
-
-~~~sh
-curl -fsS -H "Authorization: Bearer $VKI_ANALYSIS_TOKEN" -H 'Content-Type: application/json' -H 'X-Analysis-Model: example-model' --data-binary @analysis-result.json "$LOCAL_KB_URL/api/v1/articles/123/analysis"
+~~~text
+KB: 123
+概要: 更新前の確認事項を案内する記事。
+検索補助: 更新前チェック；更新タイムアウト
+重要度: 高
+変更: 更新前の確認事項が追加された。
+対象: 対象版を更新する運用担当者
+注目理由: 更新を進める判断に関わるため。
+根拠: Verify the current backup before upgrading.
 ~~~
+
+KB番号が一致し、短い根拠が対象版の原文または今回の差分に見つかる場合に取り込みます。それ以外は回答全体を拒否します。更新を「高」にするには差分との一致も必要です。根拠が本文にだけ見つかった場合は概要などを保存し、「高」への反映を見送ります。既存ルールが付けた「高」は取り消しません。
+
+テキストをAPIから取り込む場合は `Content-Type: text/plain` で、キット取得時の対象版をURLの `version` に指定します。画面では開いている記事の版を自動で指定します。保存済みのJSON回答や従来のJSON入力も引き続き使えます。
 
 `X-Analysis-Model` は任意です。受付結果は `analysis_id`、`validation_status`、`duplicate` を返します。同じ対象版・プロンプト版・モデル・回答の再送は重複登録しません。Schemaや引用の不一致はHTTP `422` を返し、保存しません。不正なJSONは `400`、トークンの不足は `401`、対象がない場合は `404` です。
 
@@ -41,7 +50,7 @@ curl -fsS -H "Authorization: Bearer $VKI_ANALYSIS_TOKEN" -H 'Content-Type: appli
 
 `GET /api/v1/articles/{number}/analysis` は、対象版の分析一覧と分析結果、AI原回答、修正後の値、項目別の確認状態を返します。`version` と `id` で過去版や過去の分析を選べます。
 
-## 回答の仕様
+## 互換用JSONの回答仕様
 
 Schema 1.3のルートの必須項目は `schema_version`、`prompt_revision`、`article_version_id`、`attention_event_id`、`fields` です。版IDと変更IDはキットのスキーマ通りに返します。変更がない場合は `attention_event_id` に `null` を返します。 `fields.summary` のみ必須で、`search_terms` と `attention` は裏付けがある場合だけ記載します。登録した検索補助語は自動検索で原文候補がない場合とハイブリッド検索で利用されます。分析日時はサーバーの受付日時です。以下は旧形式にも含まれる状態の説明です。
 

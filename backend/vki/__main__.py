@@ -16,7 +16,7 @@ from zoneinfo import ZoneInfo
 from . import extension
 from .analyses import (
     MissingAnalysisTarget, ReviewConflict, analysis_package, analysis_result, category_catalog,
-    manage_category, review_field, submit_analysis,
+    manage_category, review_field, submit_analysis, submit_text_analysis,
 )
 from .analysis_json import AnalysisJSONError, parse_analysis_json
 from .analysis_schema import AnalysisError
@@ -392,17 +392,27 @@ class HealthHandler(BaseHTTPRequestHandler):
                     if post:
                         length = int(self.headers.get("Content-Length", "0"))
                         if not 1 <= length <= 512 * 1024:
-                            raise AnalysisError("JSONのサイズが上限を超えたか、本文がありません")
+                            raise AnalysisError("回答のサイズが上限を超えたか、本文がありません")
                         self.connection.settimeout(5)
                         raw = self.rfile.read(length)
                         if action == "analysis":
-                            payload, fixes = parse_analysis_json(raw)
                             query = parse_qs(urlsplit(self.path).query, max_num_fields=4)
                             version = query.get("version", [None])[0]
-                            if version and (not isinstance(payload, dict) or payload.get("article_version_id") != version):
-                                raise AnalysisError("現在指定しているKBの版と回答の版IDが一致しません")
-                            data = submit_analysis(db, number, payload, self.headers.get("X-Analysis-Model"))
-                            data["normalizations"] = fixes
+                            model = self.headers.get("X-Analysis-Model")
+                            try:
+                                answer = raw.decode("utf-8-sig").strip()
+                            except UnicodeDecodeError as exc:
+                                raise AnalysisJSONError("回答はUTF-8で送信してください。") from exc
+                            unfenced = re.sub(r"\A\x60{3,}(?:json)?[ \t]*\r?\n", "", answer, count=1,
+                                              flags=re.IGNORECASE).lstrip()
+                            if unfenced.startswith(("{", "[")) or self.headers.get_content_type() == "application/json":
+                                payload, fixes = parse_analysis_json(raw)
+                                if version and (not isinstance(payload, dict) or payload.get("article_version_id") != version):
+                                    raise AnalysisError("現在指定しているKBの版と回答の版IDが一致しません")
+                                data = submit_analysis(db, number, payload, model)
+                                data["normalizations"] = fixes
+                            else:
+                                data = submit_text_analysis(db, number, version, answer, model)
                         elif action == "analysis/review":
                             data = review_field(db, number, json.loads(raw))
                         else:
