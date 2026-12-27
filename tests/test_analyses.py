@@ -5,10 +5,10 @@ import unittest
 from pathlib import Path
 
 from vki.analyses import (
-    MissingAnalysisTarget, ReviewConflict, analysis_package, analysis_result,
+    MissingAnalysisTarget, ReviewConflict, analysis_package, analysis_result, category_catalog,
     manage_category, review_field, submit_analysis,
 )
-from vki.analysis_schema import AnalysisError
+from vki.analysis_schema import AnalysisError, response_schema
 from vki.attention import attention_changes
 from vki.importer import scan
 from vki.search import search
@@ -35,14 +35,16 @@ class AnalysisTest(unittest.TestCase):
                     "Limited support replaces standard support at end of life.\n\nResolution\nRestart the service.",
         }
         self.import_article()
-        self.package = analysis_package(self.db, "101", schema_version="1.1")
+        self.package = analysis_package(self.db, "101")
         source = self.package["input"]["article"]
         self.version = source["article_version_id"]
         self.evidence = [{"section_id": source["sections"][0]["section_id"], "quote": "The service stops."}]
+        legacy = response_schema(self.version, [item["section_id"] for item in source["sections"]],
+                                 category_catalog(self.db), schema_version="1.1")
         self.result = {
             "schema_version": "1.1", "prompt_revision": "2", "article_version_id": self.version,
             "fields": {field: {"status": "unknown", "origin": None, "value": None, "evidence": []}
-                       for field in self.package["response_schema"]["properties"]["fields"]["required"]},
+                       for field in legacy["properties"]["fields"]["required"]},
             "category_suggestions": [],
         }
         self.result["fields"]["summary"] = {
@@ -57,6 +59,8 @@ class AnalysisTest(unittest.TestCase):
         kit = analysis_package(self.db, "101")
         self.assertEqual(set(kit["response_schema"]["properties"]["fields"]["properties"]),
                          {"summary", "search_terms", "attention"})
+        self.assertEqual(kit["prompt_revision"], "5")
+        self.assertIn("軽微な問題は、頻繁というだけで high にしません", kit["prompt"])
         event = kit["input"]["change"]["attention_event_id"]
         self.assertNotIn("category_catalog", kit["input"])
         self.assertEqual(attention_changes(self.db)["counts"]["high"], 1)  # Initial security reference.
@@ -100,12 +104,7 @@ class AnalysisTest(unittest.TestCase):
                                       "status": "incorrect", "note": "判定を見直す"})
         self.assertEqual(attention_changes(self.db)["items"][0]["priority_source"], "rules")
 
-    def test_compact_package_accepts_only_known_fields_and_keeps_detail_selectable(self):
-        kit = analysis_package(self.db, "101", schema_version="1.2")
-        fields = kit["response_schema"]["properties"]["fields"]
-        self.assertEqual(set(fields["properties"]), {"summary", "symptoms", "cause", "resolutions", "cautions"})
-        self.assertEqual(fields["required"], [])
-        self.assertNotIn("category_catalog", kit["input"])
+    def test_accepts_incomplete_legacy_analysis_without_generating_legacy_kits(self):
         result = {**self.result, "schema_version": "1.2", "prompt_revision": "3",
                   "fields": {"summary": self.result["fields"]["summary"]}}
         del result["category_suggestions"]
@@ -115,11 +114,6 @@ class AnalysisTest(unittest.TestCase):
         with self.assertRaises(AnalysisError):
             review_field(self.db, "101", {"analysis_id": saved["analysis_id"], "field": "impact",
                                           "status": "confirmed", "note": ""})
-        detail = analysis_package(self.db, "101", schema_version="1.2", detail=("classification", "importance", "reproducibility"))
-        self.assertIn("category_catalog", detail["input"])
-        selected = detail["response_schema"]["properties"]["fields"]["properties"]
-        self.assertTrue({"article_types", "importance", "reproducibility"} <= selected.keys())
-        self.assertTrue({"impact", "procedures"}.isdisjoint(selected))
 
     def test_search_uses_version_matched_analysis_summary_and_review(self):
         saved = submit_analysis(self.db, "101", self.result)
@@ -215,7 +209,7 @@ class AnalysisTest(unittest.TestCase):
         self.assertEqual(candidates[0]["status"], "pending")
         manage_category(self.db, {"action": "accept", "candidate_id": candidates[0]["id"],
                                   "category_id": "feature.example", "label": "Example Technology"})
-        catalog = analysis_package(self.db, "101", schema_version="1.1")["input"]["category_catalog"]
+        catalog = category_catalog(self.db)
         entry = next(row for row in catalog if row["id"] == "feature.example")
         self.assertIn("Example Feature", entry["aliases"])
         self.result["fields"]["features"] = {"status": "known", "origin": "inferred",

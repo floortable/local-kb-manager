@@ -2,18 +2,9 @@
 import re
 
 SCHEMA_VERSION = "1.3"
-PROMPT_VERSIONS = {"1.0": "1", "1.1": "2", "1.2": "3", "1.3": "4"}
+PROMPT_VERSIONS = {"1.0": "1", "1.1": "2", "1.2": "3", "1.3": "5"}
 PROMPT_REVISION = PROMPT_VERSIONS[SCHEMA_VERSION]
 AXES = ("article_types", "products", "components", "features", "technical_categories")
-CORE_FIELDS = ("summary", "symptoms", "cause", "resolutions", "cautions")
-DETAIL_GROUPS = {
-    "classification": (*AXES, "keywords"),
-    "impact": ("impact",),
-    "importance": ("importance",),
-    "reproducibility": ("conditions", "scope", "reproducibility"),
-    "procedures": ("workarounds", "procedures"),
-    "security": ("security_references",),
-}
 LABELS = {
     "search_terms": "検索補助", "attention": "注目理由",
     "summary": "概要", "article_types": "記事種別", "products": "関連製品", "components": "コンポーネント",
@@ -45,7 +36,7 @@ def structure(**fields):
     return {"type": "object", "properties": fields, "required": list(fields), "additionalProperties": False}
 
 
-def response_schema(version_id, sections, categories, *, review=False, schema_version=SCHEMA_VERSION, detail=None, attention_event=None):
+def response_schema(version_id, sections, categories, *, review=False, schema_version=SCHEMA_VERSION, attention_event=None):
     if not isinstance(schema_version, str) or schema_version not in PROMPT_VERSIONS:
         raise AnalysisError("未対応の schema_version です")
     compact = schema_version in {"1.2", "1.3"}
@@ -125,9 +116,6 @@ def response_schema(version_id, sections, categories, *, review=False, schema_ve
             rationale=text(1000),
         ), states=("known", "unknown"))
     if compact:
-        if detail is not None:
-            selected = {*CORE_FIELDS, *(field for group in detail for field in DETAIL_GROUPS[group])}
-            fields = {name: definition for name, definition in fields.items() if name in selected}
         # A missing field means the source did not support an answer.
         field_schema = structure(**fields)
         field_schema.update(required=[], minProperties=1)
@@ -141,10 +129,9 @@ def response_schema(version_id, sections, categories, *, review=False, schema_ve
             schema_version=choices(schema_version), prompt_revision=choices(PROMPT_VERSIONS[schema_version]),
             article_version_id=choices(version_id), fields=field_schema,
         )
-        if detail is None or "classification" in detail:
-            schema["properties"]["category_suggestions"] = sequence(structure(
-                axis=choices(*AXES), label=text(100), reason=text(), evidence=evidence,
-            ), 5)
+        schema["properties"]["category_suggestions"] = sequence(structure(
+            axis=choices(*AXES), label=text(100), reason=text(), evidence=evidence,
+        ), 5)
         return {"$schema": "https://json-schema.org/draft/2020-12/schema", **schema}
 
     schema = structure(
