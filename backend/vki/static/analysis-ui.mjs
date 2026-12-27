@@ -1,3 +1,5 @@
+let analysisToken = "";
+
 const claimStates = {known: "内容あり", unknown: "不明", not_applicable: "該当なし", explicit_none: "なしと明記"};
 const reviewStates = {confirmed: "確認済み", incorrect: "誤りあり", corrected: "修正済み"};
 const axes = new Set(["article_types", "products", "components", "features", "technical_categories"]);
@@ -72,21 +74,31 @@ function feedback() {
   return message;
 }
 
-async function request(path, {token, method = "GET", body, rawBody, model} = {}) {
+async function request(path, {token, method = "GET", body, rawBody, model, signal} = {}) {
   const headers = {};
   if (token) headers.Authorization = "Bearer " + token;
   if (model) headers["X-Analysis-Model"] = model;
   if (rawBody !== undefined) headers["Content-Type"] = "text/plain; charset=utf-8";
   else if (body !== undefined) headers["Content-Type"] = "application/json";
-  const response = await fetch(path, {method, headers, body: rawBody ?? (body === undefined ? undefined : JSON.stringify(body))});
-  const value = await response.json();
+  const response = await fetch(path, {method, headers, signal, body: rawBody ?? (body === undefined ? undefined : JSON.stringify(body))});
+  let value;
+  try {
+    value = await response.json();
+  } catch (error) {
+    if (error.name !== "SyntaxError") throw error;
+    value = {};
+  }
   if (!response.ok) {
     const errors = {401: "トークンとUbuntu側の設定を確認してください。", 404: "指定した版または分析が見つかりません。"};
     const error = new Error(value.message || errors[response.status] || "分析の処理に失敗しました。");
+    error.status = response.status;
     error.code = value.error;
     error.line = value.line;
     error.column = value.column;
     throw error;
+  }
+  if (!value || typeof value !== "object" || !Object.keys(value).length) {
+    throw new Error("サーバーから分析データを読み取れませんでした。");
   }
   return value;
 }
@@ -139,6 +151,7 @@ function resultForm(base, version, reload) {
   const token = control("分析登録トークン");
   token.input.type = "password";
   token.input.autocomplete = "off";
+  token.input.value = analysisToken;
   const model = control("使用したモデル名（任意）");
   const prompt = control("AIに渡すプロンプト・記事・回答Schema", node("textarea"));
   prompt.input.readOnly = true;
@@ -151,16 +164,34 @@ function resultForm(base, version, reload) {
   repair.input.rows = 7;
   repair.wrapper.hidden = true;
   let responseSchema;
+  const prepareStatus = feedback();
   const message = feedback();
-  const prepare = action("分析用データを取得", message, async () => {
+  const prepare = action("分析用データを取得", prepareStatus, async () => {
+    const suppliedToken = token.input.value.trim();
+    if (!suppliedToken) {
+      token.input.focus();
+      throw new Error("分析登録トークンを入力してください。");
+    }
+    prepareStatus.textContent = "分析用データを取得しています…";
     const params = new URLSearchParams({version});
-    const pack = await request(base + "-kit?" + params, {token: token.input.value.trim()});
+    let pack;
+    try {
+      pack = await request(base + "-kit?" + params, {token: suppliedToken, signal: AbortSignal.timeout(15000)});
+    } catch (error) {
+      if (error.status === 401) {
+        token.input.focus();
+        throw new Error("分析登録トークンを確認してください。このサーバーで設定されたトークンが必要です。");
+      }
+      if (error.name === "TimeoutError") throw new Error("取得がタイムアウトしました。もう一度お試しください。");
+      throw error;
+    }
+    analysisToken = suppliedToken;
     responseSchema = pack.response_schema;
     prompt.input.value = pack.prompt_text;
     prompt.wrapper.hidden = false;
     prompt.input.focus();
     prompt.input.select();
-    message.textContent = "選択したテキストをコピーし、利用を許可されたAIに貼り付けてください。";
+    prepareStatus.textContent = "分析用データを取得しました。下のテキストをコピーして利用できます。";
   });
   const save = action("分析結果を取り込む", message, async () => {
     const raw = response.input.value;
@@ -198,7 +229,7 @@ function resultForm(base, version, reload) {
   });
   box.append(node("summary", "分析用データの取得と回答の取り込み"), token.wrapper,
     node("p", "検索と更新確認に使う概要・検索補助・注目理由を取得します。注目理由が「高」の更新は注目KBに追加されます。", "meta"),
-    prepare, prompt.wrapper, model.wrapper, response.wrapper, save, message, repair.wrapper);
+    prepare, prepareStatus, prompt.wrapper, model.wrapper, response.wrapper, save, message, repair.wrapper);
   return box;
 }
 
