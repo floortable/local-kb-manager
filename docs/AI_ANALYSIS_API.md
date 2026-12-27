@@ -52,7 +52,7 @@ KB番号が一致し、短い根拠が対象版の原文または今回の差分
 
 ## 互換用JSONの回答仕様
 
-Schema 1.3のルートの必須項目は `schema_version`、`prompt_revision`、`article_version_id`、`attention_event_id`、`fields` です。版IDと変更IDはキットのスキーマ通りに返します。変更がない場合は `attention_event_id` に `null` を返します。 `fields.summary` のみ必須で、`search_terms` と `attention` は裏付けがある場合だけ記載します。登録した検索補助語は自動検索で原文候補がない場合とハイブリッド検索で利用されます。分析日時はサーバーの受付日時です。以下は旧形式にも含まれる状態の説明です。
+Schema 1.3のルートの必須項目は `schema_version`、`prompt_revision`、`article_version_id`、`attention_event_id`、`fields` です。版IDと変更IDはキットのスキーマ通りに返します。変更がない場合は `attention_event_id` に `null` を返します。 `fields.summary` のみ必須で、`search_terms` と `attention` は裏付けがある場合だけ記載します。登録したAI概要と検索補助語は自動検索で原文候補がない場合とハイブリッド検索で利用されます。分析日時はサーバーの受付日時です。以下は旧形式にも含まれる状態の説明です。
 
 | 状態 | 値と根拠 |
 | --- | --- |

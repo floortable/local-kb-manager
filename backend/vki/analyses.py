@@ -93,23 +93,12 @@ def discovery_change(event):
     return excerpt, {"change_excerpt_truncated": any(len(text) > 4000 for text in evidence.values())}
 
 
-def refresh_search_terms(db, version):
-    item = db.execute("""
-        SELECT k.id, json_extract(k.result_json, '$.fields.search_terms') AS claim,
-               (SELECT r.status FROM kb_analysis_reviews r WHERE r.analysis_id=k.id
-                AND r.field='search_terms' ORDER BY r.id DESC LIMIT 1) AS review_status,
-               (SELECT r.replacement_json FROM kb_analysis_reviews r WHERE r.analysis_id=k.id
-                AND r.field='search_terms' AND r.replacement_json IS NOT NULL ORDER BY r.id DESC LIMIT 1) AS replacement
-        FROM kb_analyses k WHERE k.version_id=? AND k.schema_version='1.3'
-          AND json_type(k.result_json, '$.fields.search_terms')='object'
-        ORDER BY k.id DESC LIMIT 1
-    """, (version,)).fetchone()
+def refresh_analysis_search(db, version):
     db.execute("DELETE FROM analyzed_terms WHERE rowid=?", (version,))
-    if item and item["review_status"] != "incorrect":
-        claim = json.loads(item["replacement"] or item["claim"])
-        if claim["status"] == "known":
-            db.execute("INSERT INTO analyzed_terms(rowid, terms) VALUES(?, ?)",
-                       (version, "\n".join(claim["value"])))
+    db.execute("""
+        INSERT INTO analyzed_terms(rowid, terms)
+        SELECT version_id, terms FROM analysis_search_index_source WHERE version_id=?
+    """, (version,))
 
 
 def analysis_package(db, number, version_id=None):
@@ -260,8 +249,8 @@ def submit_analysis(db, number, result, model=None, *, text_verified=False):
         """, (version, result["schema_version"], result["prompt_revision"], model, now(), fingerprint, encoded)).lastrowid
         for suggestion in result.get("category_suggestions", []):
             record_candidate(db, key, suggestion)
-        if discovery and "search_terms" in result["fields"]:
-            refresh_search_terms(db, version)
+        if {"summary", "search_terms"} & result["fields"].keys():
+            refresh_analysis_search(db, version)
         return {"analysis_id": key, "validation_status": "validated", "duplicate": False}
 
 
@@ -270,29 +259,11 @@ def analysis_summaries(db, version_ids):
     if not version_ids:
         return {}
     placeholders = ",".join("?" for _ in version_ids)
-    rows = db.execute(f"""
-        SELECT v.public_id, json_extract(k.result_json, '$.fields.summary') AS original,
-               (SELECT r.status FROM kb_analysis_reviews r
-                WHERE r.analysis_id=k.id AND r.field='summary' ORDER BY r.id DESC LIMIT 1) AS review_status,
-               (SELECT r.replacement_json FROM kb_analysis_reviews r
-                WHERE r.analysis_id=k.id AND r.field='summary' AND r.replacement_json IS NOT NULL
-                ORDER BY r.id DESC LIMIT 1) AS replacement
-        FROM article_versions v JOIN kb_analyses k ON k.id=(
-            SELECT a.id FROM kb_analyses a
-            WHERE a.version_id=v.id AND json_type(a.result_json, '$.fields.summary')='object'
-            ORDER BY a.id DESC LIMIT 1
-        )
-        WHERE v.public_id IN ({placeholders})
-    """, tuple(version_ids))
-    summaries = {}
-    for version_id, original, review_status, replacement in rows:
-        if review_status == "incorrect":
-            continue
-        claim = json.loads(replacement or original)
-        value = claim.get("value")
-        if claim.get("status") == "known" and isinstance(value, str) and value.strip():
-            summaries[version_id] = value.strip()
-    return summaries
+    return dict(db.execute(f"""
+        SELECT v.public_id, trim(f.value)
+        FROM article_versions v JOIN effective_analysis_search_fields f ON f.version_id=v.id
+        WHERE f.field='summary' AND length(trim(f.value))>0 AND v.public_id IN ({placeholders})
+    """, tuple(version_ids)).fetchall())
 
 
 def analysis_result(db, number, version_id=None, analysis_id=None):
@@ -381,8 +352,8 @@ def review_field(db, number, request):
             VALUES(?,?,?,?,?,?)
         """, (request["analysis_id"], field, state, note.strip(),
               canonical(replacement) if replacement is not None else None, now())).lastrowid
-        if field == "search_terms":
-            refresh_search_terms(db, selected["internal_version"])
+        if field in {"summary", "search_terms"}:
+            refresh_analysis_search(db, selected["internal_version"])
         return {"review_id": key, "status": state}
 
 

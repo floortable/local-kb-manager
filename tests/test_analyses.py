@@ -153,6 +153,8 @@ class AnalysisTest(unittest.TestCase):
         self.assertEqual(hit["summary_source"], "analysis")
         self.assertEqual(hit["summary"], "サービスが停止します。")
         self.assertTrue(any(part["match"] for part in hit["body_match"]))
+        self.assertTrue(search(self.db, "サービスが停止")["items"][0]["analysis_match"])
+        self.assertEqual(search(self.db, "サービスが停止", mode="fulltext")["total_items"], 0)
 
         replacement = {**self.result["fields"]["summary"], "value": "確認済みのサービス停止。"}
         reviewed = review_field(self.db, "101", {
@@ -161,12 +163,15 @@ class AnalysisTest(unittest.TestCase):
         })
         self.assertEqual(article(self.db, "101")["analysis_summary"], replacement["value"])
         self.assertEqual(search(self.db, "service")["items"][0]["summary"], replacement["value"])
+        self.assertEqual(search(self.db, "サービスが停止")["total_items"], 0)
+        self.assertTrue(search(self.db, "確認済み")["items"][0]["analysis_match"])
         review_field(self.db, "101", {
             "analysis_id": saved["analysis_id"], "field": "summary", "status": "incorrect",
             "note": "再確認が必要", "base_review_id": reviewed["review_id"],
         })
         self.assertNotIn("summary_source", search(self.db, "service")["items"][0])
         self.assertIsNone(article(self.db, "101")["analysis_summary"])
+        self.assertEqual(search(self.db, "確認済み")["total_items"], 0)
 
         self.record.update(fetchedAt="2026-02-01T00:00:00Z", body="Issue\nNew service symptoms.")
         self.import_article()

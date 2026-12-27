@@ -31,6 +31,7 @@ class ImportTest(unittest.TestCase):
         self.db.executescript((ROOT / "backend/vki/012.sql").read_text())
         self.db.executescript((ROOT / "backend/vki/013.sql").read_text())
         self.db.executescript((ROOT / "backend/vki/015.sql").read_text())
+        self.db.executescript((ROOT / "backend/vki/016.sql").read_text())
         self.addCleanup(self.db.close)
 
     def count(self, table):
