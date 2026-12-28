@@ -3,6 +3,7 @@ import os
 import tempfile
 import unittest
 from array import array
+from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
@@ -10,6 +11,7 @@ from vki import __main__ as cli
 from vki.importer import scan
 from vki.search import search
 from vki.semantic import encoder, index_pending, watch_index
+from vki.trends import topic_trends
 
 
 class FixtureEncoder:
@@ -46,6 +48,36 @@ class SemanticSearchTest(unittest.TestCase):
             "body": body, "products": [product], "status": "ok", "parsed": True,
             "updatedTime": day, "fetchedAt": fetched,
         }))
+
+    def test_topic_trends_compare_two_complete_windows(self):
+        try:
+            import numpy  # noqa: F401
+        except ImportError:
+            self.skipTest("Semantic dependencies unavailable")
+
+        class TopicEncoder:
+            def encode(self, texts, role):
+                return [array("f", ([1, 0] if "certificate" in text else [0, 1]) + [0] * 382)
+                        for text in texts]
+
+        for index in range(22):
+            recent = index >= 10
+            certificate = index < 2 or 10 <= index < 18
+            topic = "certificate" if certificate else "storage"
+            self.add_article(str(200 + index), "Example", "2026-06-21" if recent else "2026-05-21",
+                             topic + " maintenance", f"Check the {topic} settings for instance {index}.")
+        self.add_article("300", "Example", "2026-07-01", "certificate maintenance", "Current partial day.")
+        scan(self.db, self.incoming, None)
+        today = date(2026, 7, 1)
+        self.assertEqual(topic_trends(self.db, today)["status"], "insufficient")
+        self.assertEqual(index_pending(self.db, TopicEncoder(), limit=50), 26)
+        result = topic_trends(self.db, today)
+        self.assertEqual(result["indexed"], [10, 12])
+        self.assertEqual(len(result["items"]), 1)
+        trend = result["items"][0]
+        self.assertEqual((trend["before"], trend["after"]), (2, 8))
+        self.assertEqual(sum(trend["weeks"]), 10)
+        self.assertTrue(all("certificate" in row["title"] for row in trend["examples"]))
 
     def test_filters_and_current_version_apply_to_both_search_channels(self):
         model = FixtureEncoder()

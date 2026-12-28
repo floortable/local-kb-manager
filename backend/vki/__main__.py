@@ -7,6 +7,7 @@ import re
 import sqlite3
 import time
 from contextlib import closing
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import BoundedSemaphore
@@ -30,6 +31,7 @@ from .semantic import watch_index
 from .sources import client_nickname, origin_metadata, recent_sources, record_notice, save_nickname
 from .views import article, inventory, overview
 from .attention import attention_changes
+from .trends import TRENDS_LOCK, cached_trends
 
 DB = Path(os.environ.get("VKI_DB", "data/database/vki.sqlite3"))
 SCHEMA = 16
@@ -299,7 +301,7 @@ class HealthHandler(BaseHTTPRequestHandler):
                     code, body = 400, b'{"error":"invalid_parameters"}'
                 except sqlite3.Error:
                     code, body = 503, b'{"error":"unavailable"}'
-        elif path in {"/api/v1/search", "/api/v1/overview", "/api/v1/inventory", "/api/v1/recapture", "/api/v1/attention"} or article_path:
+        elif path in {"/api/v1/search", "/api/v1/overview", "/api/v1/inventory", "/api/v1/recapture", "/api/v1/attention", "/api/v1/trends"} or article_path:
             try:
                 values = parse_qs(route.query, max_num_fields=128 if path == "/api/v1/search" else 16)
                 params = {key: entries[-1] for key, entries in values.items()}
@@ -307,6 +309,10 @@ class HealthHandler(BaseHTTPRequestHandler):
                     params["product"] = values["product"]
                 if path == "/api/v1/search":
                     result = search_response(params)
+                elif path == "/api/v1/trends":
+                    with TRENDS_LOCK:
+                        result = cached_trends(int(time.monotonic() // 300),
+                                               datetime.now(timezone.utc).date(), connect)
                 elif path == "/api/v1/attention":
                     cache_key = (SEARCH_RUNTIME.generation(DB), "attention", tuple(sorted(params.items())))
                     result = SEARCH_RUNTIME.lookup(cache_key)

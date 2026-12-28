@@ -153,7 +153,7 @@ async function attentionScreen(root, params, signal) {
   }
 }
 
-function homeContents(root, {metrics, recent, products, import_issues: issues, sources, update_activity: updates}) {
+function homeContents(root, {metrics, recent, products, import_issues: issues, sources, update_activity: updates, update_dates: updateDates}) {
   const grid = element("div", null, "grid home-metrics");
   for (const [key, label] of Object.entries({
     articles: "登録KB", chrome_pending: "Chromeの取得候補", versions: "保存済みの版", changes: "内容変更",
@@ -198,7 +198,7 @@ function homeContents(root, {metrics, recent, products, import_issues: issues, s
   if (metrics.last_file_check) lastCheck.title = metrics.last_file_check;
   root.append(grid, lastCheck, recapturePanel());
   if (issues.length) root.append(issuePanel(issues));
-  root.append(updateActivityPanel(updates));
+  root.append(updateActivityPanel(updates, updateDates), topicTrendPanel());
   const primary = element("div", null, "dashboard-columns");
   primary.append(activity, productPanel(products));
   const secondary = element("div", null, "dashboard-columns support-columns");
@@ -206,8 +206,32 @@ function homeContents(root, {metrics, recent, products, import_issues: issues, s
   root.append(primary, secondary);
 }
 
-function updateActivityPanel({days}) {
-  const section = panel("KB更新日別の件数");
+function updateActivityPanel({days}, distribution) {
+  const today = new Date(days.at(-1).date + "T00:00:00Z");
+  const counts = new Map(distribution.map(({date, count}) => [date, count]));
+  const day = date => date.toISOString().slice(0, 10);
+  const offset = amount => new Date(+today + amount * 86400000);
+  const daily = length => Array.from({length}, (_, index) => {
+    const date = day(offset(index - length + 1));
+    return {date, end: date, count: counts.get(date) || 0};
+  });
+  function group(items, key) {
+    const groups = new Map();
+    for (const [index, item] of items.entries()) {
+      const id = key(item, index);
+      if (!groups.has(id)) groups.set(id, {date: item.date, end: item.date, count: 0});
+      const bucket = groups.get(id);
+      bucket.end = item.end;
+      bucket.count += item.count;
+    }
+    return [...groups.values()];
+  }
+  function results(period) {
+    return "#overview?" + new URLSearchParams({
+      updated_date_from: period.date, updated_date_to: period.end,
+    });
+  }
+  const section = panel("KBの最終更新日");
   const header = element("div", null, "pace-header");
   const periods = element("div", null, "pace-periods");
   periods.setAttribute("role", "group");
@@ -219,8 +243,8 @@ function updateActivityPanel({days}) {
   header.append(section.firstElementChild, periods);
   section.append(header, total, chart, detail);
   const buttons = new Map();
-  for (const length of [14, 30]) {
-    const button = element("button", length + "日");
+  for (const [length, label] of [[30, "30日"], [91, "13週"], [365, "12か月"], [0, "全期間"], [-1, "カレンダー"]]) {
+    const button = element("button", label);
     button.type = "button";
     button.addEventListener("click", () => display(length));
     buttons.set(length, button);
@@ -229,7 +253,38 @@ function updateActivityPanel({days}) {
 
   function display(length) {
     for (const [period, button] of buttons) button.setAttribute("aria-pressed", String(period === length));
-    const visible = days.slice(-length);
+    if (length === -1) {
+      const calendar = element("div", null, "pace-calendar");
+      calendar.setAttribute("aria-label", "直近365日の更新日カレンダー");
+      const dates = daily(365);
+      const maximum = Math.max(1, ...dates.map(item => item.count));
+      for (let index = 0; index < new Date(dates[0].date + "T00:00:00Z").getUTCDay(); index++) {
+        calendar.append(element("span"));
+      }
+      for (const item of dates) {
+        const cell = link("", results(item));
+        const label = item.date + " · " + item.count.toLocaleString("ja-JP") + "件";
+        cell.title = label;
+        cell.setAttribute("aria-label", label);
+        cell.style.setProperty("--heat", (item.count ? 24 + 76 * Math.sqrt(item.count / maximum) : 0) + "%");
+        for (const event of ["focus", "mouseenter"]) {
+          cell.addEventListener(event, () => { detail.textContent = label; });
+        }
+        calendar.append(cell);
+      }
+      total.textContent = "直近365日 · 日曜始まり · 淡い色 0件 → 濃い色 多い日";
+      detail.textContent = "日付を選ぶと、その日のKBを表示します。";
+      chart.replaceChildren(calendar);
+      chart.classList.add("pace-calendar-view");
+      return;
+    }
+    chart.classList.remove("pace-calendar-view");
+    const monthStart = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - 11, 1));
+    const visible = length === 0
+      ? group(distribution.map(item => ({...item, end: item.date})), item => item.date.slice(0, 4))
+      : length === 365
+        ? group(daily(Math.round((today - monthStart) / 86400000) + 1), item => item.date.slice(0, 7))
+        : length === 91 ? group(daily(91), (_, index) => Math.floor(index / 7)) : daily(length);
     const sum = visible.reduce((result, day) => result + day.count, 0);
     const largest = Math.max(1, ...visible.map(day => day.count));
     total.replaceChildren(element("strong", sum.toLocaleString("ja-JP")), " 件 · 参照元の更新日で集計");
@@ -237,15 +292,36 @@ function updateActivityPanel({days}) {
     axis.setAttribute("aria-hidden", "true");
     axis.append(element("span", largest.toLocaleString("ja-JP")), element("span", "0"));
     const bars = element("div", null, "pace-bars");
-    const showDay = (day, current) => {
-      detail.textContent = day.date + " · " + day.count.toLocaleString("ja-JP") + "件" + (current ? "（当日）" : "");
-    };
+    if (length === 91) {
+      bars.classList.add("pace-with-average");
+      const line = element("canvas", null, "pace-average");
+      line.width = 1040;
+      line.height = 240;
+      line.setAttribute("role", "img");
+      line.setAttribute("aria-label", "4週移動平均");
+      const pen = line.getContext("2d");
+      pen.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue("--accent-dark").trim();
+      pen.lineWidth = 4;
+      pen.beginPath();
+      for (let i = 3; i < visible.length; i++) {
+        const average = visible.slice(i - 3, i + 1).reduce((sum, item) => sum + item.count, 0) / 4;
+        const x = (i + .5) / visible.length * line.width;
+        const y = line.height - 2 - average / largest * (line.height - 4);
+        if (i === 3) pen.moveTo(x, y);
+        else pen.lineTo(x, y);
+      }
+      pen.stroke();
+      bars.append(line);
+      total.append(" · 線は4週移動平均");
+    }
+    const describe = item => (item.date === item.end ? item.date : item.date + " 〜 " + item.end) +
+      " · " + item.count.toLocaleString("ja-JP") + "件";
     visible.forEach((day, index) => {
-      const current = index === visible.length - 1;
+      const current = day.end === days.at(-1).date;
       const column = element("div", null, "pace-column");
-      const button = element("button", null, "pace-bar");
-      button.type = "button";
-      const label = day.date + "：KB更新 " + day.count.toLocaleString("ja-JP") + "件" + (current ? "（当日）" : "");
+      const button = link("", results(day));
+      button.className = "pace-bar";
+      const label = describe(day);
       button.title = label;
       button.setAttribute("aria-label", label);
       if (current) button.classList.add("pace-today");
@@ -253,19 +329,63 @@ function updateActivityPanel({days}) {
       fill.className = day.count ? "pace-fill" : "pace-zero";
       fill.style.height = (day.count * 100 / largest) + "%";
       button.append(fill);
-      for (const event of ["mouseenter", "focus", "click"]) {
-        button.addEventListener(event, () => showDay(day, current));
+      for (const event of ["mouseenter", "focus"]) {
+        button.addEventListener(event, () => { detail.textContent = label; });
       }
-      const tick = index === 0 || current ||
-        (index < visible.length - 2 && index % (length === 30 ? 7 : 4) === 0);
-      column.append(button, element("span", tick ? day.date.slice(5).replace("-", "/") : "", "pace-tick"));
+      const tick = index === 0 || index === visible.length - 1 ||
+        (index < visible.length - 2 && index % Math.max(1, Math.ceil(visible.length / 5)) === 0);
+      column.append(button, element("span", tick ? (length === 0 ? day.date.slice(0, 4) : length === 365 ? day.date.slice(5, 7) + "月" : day.date.slice(5).replace("-", "/")) : "", "pace-tick"));
       bars.append(column);
-      if (current) showDay(day, true);
+      if (index === visible.length - 1) detail.textContent = label;
     });
+    if (!visible.length) detail.textContent = "更新日が記録されたKBはありません。";
     chart.replaceChildren(axis, bars);
   }
 
-  display(14);
+  display(91);
+  return section;
+}
+
+function topicTrendPanel() {
+  const section = panel("更新が増えたテーマ");
+  const status = element("p", "意味検索の集計を読み込み中…", "meta");
+  section.append(status);
+  void api("trends").then(({status: state, items, totals, indexed, start, middle, end}) => {
+    if (!totals) {
+      status.textContent = state === "limit" ? "集計対象が上限を超えています。" : "意味検索の集計は利用できません。";
+      return;
+    }
+    status.textContent = start + " 〜 " + middle + " 未満 ／ " + middle + " 〜 " + end +
+      " 未満 · 索引済み " + indexed[0] + "/" + totals[0] + "件 → " +
+      indexed[1] + "/" + totals[1] + "件";
+    if (state !== "ready" || !items.length) {
+      section.append(element("p", state === "insufficient" ? "集計に必要な索引済みKBが不足しています。" :
+        "件数と構成比がともに増えたテーマはありません。", "meta"));
+      return;
+    }
+    const percent = value => (value * 100).toFixed(1) + "%";
+    section.append(element("p", "直近4週と前4週を比較 · 類似KBのまとまりを代表記事名で表示", "meta"));
+    const list = element("div", null, "trend-list");
+    for (const item of items) {
+      const topic = element("details", null, "trend-item");
+      const summary = element("summary");
+      const spark = element("span", null, "trend-spark");
+      spark.setAttribute("aria-label", "週別件数 " + item.weeks.join("、"));
+      spark.setAttribute("role", "img");
+      for (const count of item.weeks) {
+        const bar = element("span");
+        bar.style.height = Math.max(3, count / Math.max(...item.weeks) * 100) + "%";
+        spark.append(bar);
+      }
+      summary.append(element("span", item.examples[0].title), spark,
+        element("strong", item.before + " → " + item.after + "件（+" + (item.after - item.before) + "）"));
+      topic.append(summary, element("p", "構成比 " + percent(item.share_before) + " → " +
+        percent(item.share_after) + " · 週別 " + item.weeks.join(" / ") + " 件", "meta"),
+        listing(item.examples, example => articleLink(example.article_number, example.title, example.version_id), ""));
+      list.append(topic);
+    }
+    section.append(list);
+  }).catch(() => { status.textContent = "テーマ集計を読み込めませんでした。"; });
   return section;
 }
 
@@ -639,7 +759,32 @@ function dateRangeFilter(section, dateFields, startDate, endDate, overview) {
   head.append(headers);
   table.append(head, body);
   tableDetails.append(element("summary", "期間別の件数一覧"), table);
-  graphic.append(chart, track, ends, detail, tableDetails);
+  const zoom = element("div", null, "pace-periods update-range-zoom");
+  zoom.setAttribute("role", "group");
+  zoom.setAttribute("aria-label", "シークバーの表示範囲");
+  const zoomButtons = new Map();
+  for (const [length, label] of [[30, "30日"], [90, "90日"], [365, "1年"], [1095, "3年"], [0, "全期間"]]) {
+    const button = element("button", label);
+    button.type = "button";
+    button.addEventListener("click", () => showRange(length));
+    zoomButtons.set(length, button);
+    zoom.append(button);
+  }
+  const presets = element("div", null, "pace-periods update-range-zoom");
+  presets.setAttribute("role", "group");
+  presets.setAttribute("aria-label", "検索期間の指定");
+  for (const [length, label] of [[7, "直近7日"], [30, "直近30日"], [90, "直近90日"], [0, "指定なし"]]) {
+    const button = element("button", label);
+    button.type = "button";
+    button.addEventListener("click", () => {
+      const today = Math.floor(Date.now() / millisecondsPerDay);
+      startDate.value = length ? dateString(today - length + 1) : "";
+      endDate.value = length ? dateString(today) : "";
+      startDate.dispatchEvent(new Event("input", {bubbles: true}));
+    });
+    presets.append(button);
+  }
+  graphic.append(zoom, chart, track, ends, detail, tableDetails, presets);
   section.append(total, graphic, dateFields);
   let points = [];
   let first, last;
@@ -647,18 +792,21 @@ function dateRangeFilter(section, dateFields, startDate, endDate, overview) {
 
   function paint() {
     if (!points.length) return;
-    const start = startDate.value ? dayNumber(startDate.value) : first;
-    const end = endDate.value ? dayNumber(endDate.value) : last;
+    const start = startDate.value ? dayNumber(startDate.value) : points[0].day;
+    const end = endDate.value ? dayNumber(endDate.value) : points.at(-1).day;
     const clamp = day => Math.min(last, Math.max(first, day));
     const ratio = day => last === first ? 0 : (clamp(day) - first) * 100 / (last - first);
     handles[0].value = String(clamp(start));
     handles[1].value = String(clamp(end));
-    handles[0].setAttribute("aria-valuetext", dateString(clamp(start)));
-    handles[1].setAttribute("aria-valuetext", dateString(clamp(end)));
+    handles[0].setAttribute("aria-valuetext", dateString(start));
+    handles[1].setAttribute("aria-valuetext", dateString(end));
     fill.style.left = Math.min(ratio(start), ratio(end)) + "%";
     fill.style.right = 100 - Math.max(ratio(start), ratio(end)) + "%";
     const count = points.reduce((sum, item) => sum + (item.day >= start && item.day <= end ? item.count : 0), 0);
     total.replaceChildren("選択期間の登録KB ", element("strong", number.format(count) + "件"));
+    if (start < first || end > last) {
+      total.append(" · 選択期間の一部は表示範囲外");
+    }
     for (const bucket of buckets) {
       bucket.button.classList.toggle("outside-range", bucket.end < start || bucket.start > end);
     }
@@ -666,10 +814,16 @@ function dateRangeFilter(section, dateFields, startDate, endDate, overview) {
 
   function pick(index) {
     const value = Number(handles[index].value);
-    const other = Number(handles[1 - index].value);
+    const otherField = index === 0 ? endDate : startDate;
+    const other = otherField.value ? dayNumber(otherField.value) :
+      (index === 0 ? points.at(-1).day : points[0].day);
     const day = index === 0 ? Math.min(value, other) : Math.max(value, other);
+    if (day < first || day > last) {
+      paint();
+      return;
+    }
     const field = index === 0 ? startDate : endDate;
-    const bound = index === 0 ? first : last;
+    const bound = index === 0 ? points[0].day : points.at(-1).day;
     field.value = day === bound ? "" : dateString(day);
     field.dispatchEvent(new Event("input", {bubbles: true}));
   }
@@ -698,8 +852,20 @@ function dateRangeFilter(section, dateFields, startDate, endDate, overview) {
       total.textContent = "更新日が記録されたKBはありません。";
       return;
     }
-    first = points[0].day;
+    const zoomStart = points.at(-1).day - 364;
+    const includesOlderDate = [startDate, endDate].some(field => field.value && dayNumber(field.value) < zoomStart);
+    showRange(includesOlderDate ? 0 : 365);
+  }).catch(() => { total.textContent = "更新日分布を読み込めませんでした。"; });
+
+  function showRange(length) {
     last = points.at(-1).day;
+    first = length ? Math.max(points[0].day, last - length + 1) : points[0].day;
+    for (const [period, button] of zoomButtons) {
+      button.setAttribute("aria-pressed", String(period === length));
+    }
+    chart.replaceChildren();
+    body.replaceChildren();
+    ends.replaceChildren();
     for (const input of handles) {
       input.min = String(first);
       input.max = String(last);
@@ -707,7 +873,7 @@ function dateRangeFilter(section, dateFields, startDate, endDate, overview) {
     }
     ends.append(element("span", dateString(first)), element("span", dateString(last)));
     const span = last - first + 1;
-    const bucketCount = Math.min(12, span);
+    const bucketCount = Math.min(24, span);
     buckets = Array.from({length: bucketCount}, (_, index) => {
       const start = first + Math.floor(index * span / bucketCount);
       const end = first + Math.floor((index + 1) * span / bucketCount) - 1;
@@ -724,7 +890,7 @@ function dateRangeFilter(section, dateFields, startDate, endDate, overview) {
       button.title = caption;
       const bar = element("span", null, "update-bucket-bar");
       const plot = element("span", null, "update-bucket-plot");
-      bar.style.height = Math.max(3, bucket.count * 100 / largest) + "%";
+      bar.style.height = (bucket.count ? Math.max(3, bucket.count * 100 / largest) : 0) + "%";
       plot.append(bar);
       button.append(element("span", number.format(bucket.count), "update-bucket-count"), plot);
       for (const event of ["mouseenter", "focus", "click"]) {
@@ -736,10 +902,10 @@ function dateRangeFilter(section, dateFields, startDate, endDate, overview) {
       row.append(element("td", bucket.period), element("td", number.format(bucket.count) + "件"));
       body.append(row);
     }
-    detail.textContent = "棒を選ぶと、区間の日付と件数を表示します。";
+    detail.textContent = "表示範囲を切り替えても検索条件は維持されます。日付は直接入力できます。";
     graphic.hidden = false;
     paint();
-  }).catch(() => { total.textContent = "更新日分布を読み込めませんでした。"; });
+  }
   return paint;
 }
 
