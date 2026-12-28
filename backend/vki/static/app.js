@@ -156,26 +156,11 @@ async function attentionScreen(root, params, signal) {
 function homeContents(root, {metrics, recent, products, import_issues: issues, sources, update_activity: updates, update_dates: updateDates}) {
   const grid = element("div", null, "grid home-metrics");
   for (const [key, label] of Object.entries({
-    articles: "登録KB", chrome_pending: "Chromeの取得候補", versions: "保存済みの版", changes: "内容変更",
-    files_with_errors: "要対応の入力ファイル",
+    articles: "登録KB", versions: "保存済みの版", changes: "内容変更",
   })) {
     const card = element("div", null, "metric");
     card.append(element("span", label, "metric-label"));
     card.append(element("strong", metrics[key]?.toLocaleString("ja-JP") ?? "確認不可"));
-    if (key === "chrome_pending") {
-      card.classList.add("metric-chrome-pending");
-      card.append(element("span", "取得・再取得待ち", "meta"));
-    }
-    if (key === "files_with_errors" && issues.length) {
-      card.classList.add("metric-alert");
-      const open = element("button", "要対応の一覧へ", "text-button");
-      open.addEventListener("click", () => {
-        const section = root.querySelector("#import-issues");
-        section.focus({preventScroll: true});
-        section.scrollIntoView({block: "start"});
-      });
-      card.append(open);
-    }
     grid.append(card);
   }
   const activity = panel("更新が新しいKB");
@@ -197,16 +182,20 @@ function homeContents(root, {metrics, recent, products, import_issues: issues, s
     more.append(element("summary", "さらに表示"), listing(recent.slice(6), activityItem, ""));
     activity.append(more);
   }
-  const lastCheck = element("p", "最終ファイル確認  " + formatTime(metrics.last_file_check), "meta scan-time");
-  if (metrics.last_file_check) lastCheck.title = metrics.last_file_check;
-  root.append(grid, lastCheck, recapturePanel());
-  if (issues.length) root.append(issuePanel(issues));
-  root.append(updateActivityPanel(updates, updateDates), topicTrendPanel());
+  root.append(grid, updateActivityPanel(updates, updateDates), topicTrendPanel());
   const primary = element("div", null, "dashboard-columns");
   primary.append(activity, productPanel(products));
-  const secondary = element("div", null, "dashboard-columns support-columns");
-  secondary.append(sourcePanel(sources), extensionPanel());
-  root.append(primary, secondary);
+
+  const maintenance = element("section", null, "dashboard-maintenance");
+  const maintenanceTitle = element("h2", "取り込み状況");
+  maintenanceTitle.id = "dashboard-maintenance-title";
+  maintenance.setAttribute("aria-labelledby", maintenanceTitle.id);
+  const actions = element("div", null, "dashboard-columns support-columns");
+  actions.append(recapturePanel(metrics.chrome_pending), issuePanel(issues, metrics.last_file_check));
+  const support = element("div", null, "dashboard-columns support-columns");
+  support.append(sourcePanel(sources), extensionPanel());
+  maintenance.append(maintenanceTitle, actions, support);
+  root.append(primary, maintenance);
 }
 
 function updateActivityPanel({days}, distribution) {
@@ -760,10 +749,14 @@ function sourcePanel(sources) {
   return section;
 }
 
-function issuePanel(issues) {
+function issuePanel(issues, lastFileCheck) {
   const section = panel("要対応の入力ファイル");
   section.id = "import-issues";
-  section.tabIndex = -1;
+  const status = element("p", issues.length ? issues.length.toLocaleString("ja-JP") + "件が要対応" :
+    "要対応の入力ファイルはありません。", issues.length ? "maintenance-alert" : "meta");
+  const lastCheck = element("p", "最終ファイル確認 " + formatTime(lastFileCheck), "meta");
+  if (lastFileCheck) lastCheck.title = lastFileCheck;
+  section.append(status, lastCheck);
   const renderIssue = issue => {
     const row = element("div", null, "issue-row");
     const number = issue.article_number ? "KB " + issue.article_number : "KB番号不明";
@@ -777,7 +770,7 @@ function issuePanel(issues) {
     list.classList.add("issue-list");
     return list;
   };
-  section.append(renderList(issues.slice(0, 8)));
+  if (issues.length) section.append(renderList(issues.slice(0, 8)));
   if (issues.length > 8) {
     const more = element("details");
     more.append(element("summary", "残り " + (issues.length - 8) + "件を表示"), renderList(issues.slice(8)));
@@ -1519,7 +1512,7 @@ function appendMatches(node, parts) {
   for (const part of parts) node.append(part.match ? element("mark", part.text) : part.text);
 }
 
-function recapturePanel() {
+function recapturePanel(pendingCount) {
   const section = panel("Chromeで再取得するKB");
   const content = element("div");
   const refresh = element("button", "一覧を更新");
@@ -1527,14 +1520,21 @@ function recapturePanel() {
     refresh.disabled = true;
     try {
       const {items} = await api("recapture");
-      content.replaceChildren(listing(items, item => {
+      const renderItem = item => {
         const row = element("span");
         const source = sourceLink(item.url);
         if (source) source.textContent = "Chromeで原文を開く";
         row.append(articleLink(item.article_number, "KB " + item.article_number + " · " + item.title));
         if (source) row.append(" · ", source);
         return row;
-      }, "再取得待ちのKBはありません。"));
+      };
+      content.replaceChildren(listing(items.slice(0, 6), renderItem, "再取得待ちのKBはありません。"));
+      if (items.length > 6) {
+        const more = element("details");
+        more.append(element("summary", "残り " + (items.length - 6) + "件を表示"),
+          listing(items.slice(6), renderItem, ""));
+        content.append(more);
+      }
     } catch (error) {
       content.textContent = error.message;
     } finally {
@@ -1542,7 +1542,9 @@ function recapturePanel() {
     }
   };
   refresh.addEventListener("click", update);
-  section.append(element("p", "原文を開くと、本文取得モードのChrome拡張が取り込みます。", "meta"),
+  section.append(element("p", "取得・再取得待ちの候補 " +
+    (pendingCount == null ? "確認不可" : pendingCount.toLocaleString("ja-JP") + "件"), "meta"),
+    element("p", "原文を開くと、本文取得モードのChrome拡張が取り込みます。", "meta"),
     content, refresh);
   void update();
   return section;

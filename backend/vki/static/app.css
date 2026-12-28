@@ -28,10 +28,8 @@ a:hover { color: var(--accent-dark); }
 .metric-label { color: var(--muted); font-size: .88rem; font-weight: 600; }
 .metric strong { display: block; font-size: clamp(1.55rem, 3vw, 2.1rem); line-height: 1.25; font-variant-numeric: tabular-nums; }
 .metric .meta { font-size: .79rem; }
-.home-metrics { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-.metric-chrome-pending { background: var(--surface-selected); border-color: var(--border); }
+.home-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: 1rem; }
 .meta { color: var(--muted); overflow-wrap: anywhere; }
-.scan-time { margin: .5rem .15rem 1.1rem; font-size: .82rem; text-align: right; }
 .pace-header { display: flex; justify-content: space-between; align-items: center; gap: .7rem; flex-wrap: wrap; }
 .pace-header h2 { margin: 0; }
 .pace-periods { display: flex; gap: .2rem; padding: .2rem; background: var(--surface-subtle); border-radius: .55rem; }
@@ -69,10 +67,11 @@ summary { cursor: pointer; font-weight: 600; }
 article h2 { margin-top: .25rem; }
 .pagination { display: flex; gap: 1rem; align-items: center; }
 .error { color: light-dark(#9d2031, #fda4af); }
-.metric-alert { background: var(--warning-surface); border-color: var(--warning-border); color: var(--warning-ink); }
+.maintenance-alert { color: var(--warning-ink); font-weight: 650; }
 .text-button, .text-button:hover { padding: 0; border: 0; background: transparent; color: inherit; text-decoration: underline; font-size: .875rem; }
 .dashboard-columns { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 1rem; align-items: start; }
 .support-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.dashboard-maintenance > h2 { margin: .4rem 0 .75rem; font-size: 1.05rem; }
 .source-metrics { margin-bottom: .85rem; }
 .source-metrics .metric { background: var(--surface-subtle); padding: .75rem; }
 .dashboard-activity ul { list-style: none; padding: 0; margin: 0; }
@@ -206,15 +205,13 @@ article h2 { margin-top: .25rem; }
 .analysis-claim blockquote, .analysis-candidate blockquote { margin: .4rem 0; padding: .35rem .65rem; border-inline-start: 3px solid var(--border); background: color-mix(in srgb, var(--accent) 6%, var(--surface)); white-space: pre-wrap; }
 .analysis-review, .analysis-candidate { margin-top: .65rem; padding-top: .45rem; border-top: 1px solid var(--border); }
 .analysis-correction .product-choice { display: flex; align-items: baseline; gap: .45rem; margin: .2rem 0; }
-@media (max-width: 54rem) {
-  .home-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-}
 @media (max-width: 46rem) {
   .dashboard-columns { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .issue-row { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 31rem) {
-  .home-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .home-metrics { gap: .4rem; }
+  .home-metrics .metric { padding: .5rem; overflow-wrap: anywhere; }
   .search-primary { grid-template-columns: minmax(0, 1fr) auto; }
   .search-primary .filter-toggle { grid-column: 1 / -1; justify-self: start; min-height: 2.1rem; }
   .panel, .metric { padding: .8rem; }
