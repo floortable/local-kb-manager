@@ -303,7 +303,7 @@ function updateActivityPanel({days}, distribution) {
       line.setAttribute("role", "img");
       line.setAttribute("aria-label", "4週移動平均");
       const pen = line.getContext("2d");
-      pen.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue("--accent-dark").trim();
+      pen.strokeStyle = "#777a83";
       pen.lineWidth = 4;
       pen.beginPath();
       for (let i = 3; i < visible.length; i++) {

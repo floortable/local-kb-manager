@@ -5,11 +5,19 @@
 <title>Local KB Manager</title>
 <link rel="icon" type="image/png" sizes="64x64" href="/owl.png">
 <link rel="stylesheet" href="/app.css">
+<script src="/theme.js"></script>
 <script src="/app.js" defer></script>
 <header>
   <div class="shell header">
     <a class="brand" href="#overview"><img class="brand-mark" src="/owl.png" alt="" width="34" height="34">Local KB Manager</a>
     <a class="header-link" href="#attention">注目KB</a>
+    <label class="theme-picker">配色
+      <select id="theme-picker">
+        <option value="system">端末設定</option>
+        <option value="light">ライト</option>
+        <option value="dark">ダーク</option>
+      </select>
+    </label>
   </div>
 </header>
 <main class="shell" id="view" aria-live="polite">読み込み中…</main>
