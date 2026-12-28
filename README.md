@@ -207,6 +207,21 @@ curl -G http://127.0.0.1:8080/api/v1/search \
 
 索引には記事版、ソース種別、ソース版、モデルと埋め込み処理の版を記録します。現在の対象は原文です。将来はレビュー済みの症状や原因などを別のソース種別として追加でき、同じ記事版にひもづけて検索候補を統合できます。
 
+### ビルド時に CA バンドルを指定する
+
+PyPI や Hugging Face への接続で証明書検証エラーが発生し、接続先を検証するための CA が Ubuntu のシステム証明書ストアに登録済みの場合は、ホストの CA バンドルをビルドに渡せます。`VKI_BUILD_CA_BUNDLE` に読み取り可能な PEM 形式の CA バンドルの絶対パスを指定し、`compose.semantic-ca.yaml` を追加してください。独自のバンドルを使う場合は、ダウンロード先とリダイレクト先の検証に必要な CA をすべて含めてください。
+
+```sh
+export VKI_BUILD_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
+
+docker compose -f compose.yaml -f compose.semantic.yaml -f compose.semantic-ca.yaml \
+  build --build-arg HTTPS_PROXY --build-arg HTTP_PROXY \
+&& docker compose -f compose.yaml -f compose.semantic.yaml -f compose.semantic-ca.yaml \
+  up -d
+```
+
+プロキシが必要な場合は、実行前に `HTTPS_PROXY` と `HTTP_PROXY` をエクスポートしてください。プロキシが不要な場合は、2つの `--build-arg` を省略できます。CA バンドルは BuildKit がダウンロード時に一時的にマウントし、完成イメージには含まれません。標準の CA でビルドできる場合は、通常の起動手順を使えます。
+
 ## Ubuntuで取り込み済みJSONをアーカイブ
 
 既定の入力マウントは読み取り専用です。追加のComposeファイル `compose.archive.yaml` を読み込むと、Importerに `--archive` が渡り、入力マウントが書き込み可能になります。このファイルはリポジトリに含まれています。`Archive` は入力ディレクトリ配下の同じファイルシステム上に作ります。

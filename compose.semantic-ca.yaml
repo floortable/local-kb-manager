@@ -1,0 +1,14 @@
+secrets:
+  build_ca_bundle:
+    file: "${VKI_BUILD_CA_BUNDLE:?Set VKI_BUILD_CA_BUNDLE to the path of a PEM CA bundle}"
+
+x-build-ca: &build-ca
+  build:
+    secrets:
+      - build_ca_bundle
+
+services:
+  kb-web:
+    <<: *build-ca
+  kb-indexer:
+    <<: *build-ca
