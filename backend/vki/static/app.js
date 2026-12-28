@@ -352,7 +352,7 @@ function updateActivityPanel({days}, distribution) {
 function topicTrendPanel() {
   const section = panel("更新が増えたテーマ");
   const status = element("p", "意味検索の集計を読み込み中…", "meta");
-  section.append(status);
+  section.append(status, link("製品別の推移とテーマの地図を開く", "#insights"));
   void api("trends").then(({status: state, items, totals, indexed, start, middle, end}) => {
     if (!totals) {
       status.textContent = state === "limit" ? "集計対象が上限を超えています。" : "意味検索の集計は利用できません。";
@@ -390,6 +390,199 @@ function topicTrendPanel() {
     section.append(list);
   }).catch(() => { status.textContent = "テーマ集計を読み込めませんでした。"; });
   return section;
+}
+
+function insightsDateLabel(date) {
+  return date.slice(5).replace("-", "/");
+}
+
+function productInsights(data) {
+  const section = panel("製品別のKB更新推移");
+  section.append(element("p", "直近13週 · 更新件数上位8製品 · 複数製品を持つKBは各製品で集計", "meta"));
+  if (!data.products.length) {
+    section.append(element("p", "対象期間の製品別データがありません。"));
+    return section;
+  }
+  const grid = element("div", null, "insight-products");
+  const maximum = Math.max(...data.products.flatMap(item => item.counts));
+  for (const {name, counts} of data.products) {
+    const card = element("section", null, "insight-product");
+    const bars = element("div", null, "insight-week-bars");
+    const title = element("h3", name);
+    const total = counts.reduce((sum, count) => sum + count, 0);
+    counts.forEach((count, index) => {
+      const start = data.weeks[index];
+      const end = new Date(Date.parse(start + "T00:00:00Z") + 6 * 86400000).toISOString().slice(0, 10);
+      const bar = link("", "#overview?" + new URLSearchParams({
+        product: name, updated_date_from: start, updated_date_to: end,
+      }));
+      bar.title = start + " 〜 " + end + " · " + count.toLocaleString("ja-JP") + "件";
+      bar.setAttribute("aria-label", name + " · " + bar.title);
+      const fill = element("span");
+      fill.style.height = (count ? Math.max(4, count / maximum * 100) : 2) + "%";
+      bars.append(bar);
+      bar.append(fill);
+    });
+    const axis = element("div", null, "insight-axis meta");
+    axis.append(element("span", insightsDateLabel(data.weeks[0])),
+      element("span", insightsDateLabel(data.weeks.at(-1)) + "の週"));
+    card.append(title, element("strong", total.toLocaleString("ja-JP") + " 件"), bars, axis);
+    grid.append(card);
+  }
+  section.append(grid);
+  return section;
+}
+
+function returnInsights(data) {
+  const section = panel("長期間を経て再更新されたKB");
+  section.append(element("p", data.returns_start + " 〜 " + data.end +
+    " 未満 · 保存済みの取得履歴で確認できる更新日の間隔が3年以上", "meta"));
+  section.append(listing(data.returns, item => {
+    const entry = element("div");
+    entry.append(articleLink(item.article_number, item.title, item.version_id),
+      element("div", item.previous_day + " → " + item.day, "meta"));
+    return entry;
+  }, "条件に該当するKBはありません。"));
+  return section;
+}
+
+function productThemeInsights({topics, matrix}) {
+  const section = panel("製品 × テーマ");
+  section.append(element("p", "直近4週の件数を色で表示 · 各セルは前4週 → 直近4週 · テーマ名は代表KBのタイトル", "meta"));
+  if (!matrix?.length) {
+    section.append(element("p", "製品とテーマを比較できるデータがありません。"));
+    return section;
+  }
+  const scroll = element("div", null, "insight-matrix-scroll");
+  scroll.tabIndex = 0;
+  scroll.setAttribute("role", "region");
+  scroll.setAttribute("aria-label", "製品 × テーマの集計表");
+  const table = element("table", null, "insight-matrix");
+  const headings = element("tr");
+  headings.append(element("th", "製品"));
+  for (const name of topics) {
+    const header = element("th", name);
+    header.scope = "col";
+    headings.append(header);
+  }
+  const head = element("thead");
+  head.append(headings);
+  const body = element("tbody");
+  const maximum = Math.max(1, ...matrix.flatMap(row => row.counts.map(pair => pair[1])));
+  for (const {name, counts} of matrix) {
+    const row = element("tr");
+    const heading = element("th", name);
+    heading.scope = "row";
+    row.append(heading);
+    for (const [before, after] of counts) {
+      const cell = element("td", before + " → " + after);
+      cell.style.setProperty("--intensity", 28 * Math.sqrt(after / maximum) + "%");
+      row.append(cell);
+    }
+    body.append(row);
+  }
+  table.append(head, body);
+  scroll.append(table);
+  section.append(scroll);
+  return section;
+}
+
+function semanticMap({map, topics, middle}) {
+  const section = panel("KBの意味的な地図");
+  section.append(element("p", "直近8週の索引済みKBから各テーマ最大40件。位置は内容の類似性を2次元に近似したものです。", "meta"));
+  if (!map?.length) {
+    section.append(element("p", "地図に表示できるテーマがありません。"));
+    return section;
+  }
+  const pickTheme = element("select");
+  const pickPeriod = element("select");
+  const pickArticle = element("select");
+  const filters = element("div", null, "insight-map-filters");
+  for (const [name, control] of [["テーマ", pickTheme], ["期間", pickPeriod], ["KB", pickArticle]]) {
+    const label = element("label", name);
+    label.append(control);
+    filters.append(label);
+  }
+  function option(label, value) {
+    const item = element("option", label);
+    item.value = value;
+    return item;
+  }
+  pickTheme.append(option("すべて", ""));
+  pickPeriod.append(option("8週間", ""), option("直近4週", "recent"), option("前4週", "previous"));
+  topics.forEach((name, index) => pickTheme.append(option(name, index)));
+  const plot = element("div", null, "insight-map");
+  const detail = element("p", null, "insight-map-detail");
+  detail.setAttribute("aria-live", "polite");
+  const position = (value, low, high) => low === high ? 50 : 5 + 90 * (value - low) / (high - low);
+  const points = map.map(point => {
+    const mark = element("button", null, "insight-point");
+    mark.type = "button";
+    mark.dataset.topic = point.topic;
+    if (point.day >= middle) mark.classList.add("insight-point-recent");
+    mark.title = point.title;
+    mark.setAttribute("aria-label", point.title + " · " + point.day);
+    mark.addEventListener("click", () => select(point));
+    plot.append(mark);
+    return {...point, mark};
+  });
+  function select(point) {
+    const entry = points.find(item => item.article_number === point.article_number);
+    for (const item of points) item.mark.setAttribute("aria-pressed", String(item === entry));
+    pickArticle.value = point.article_number;
+    detail.replaceChildren(articleLink(point.article_number, point.title, point.version_id),
+      " · " + point.day + " · " + topics[point.topic]);
+  }
+  function filter() {
+    const themePoints = points.filter(point => pickTheme.value === "" || +pickTheme.value === point.topic);
+    const visible = themePoints.filter(point => !pickPeriod.value ||
+      (pickPeriod.value === "recent" ? point.day >= middle : point.day < middle));
+    const bounds = key => [Math.min(...themePoints.map(point => point[key])),
+      Math.max(...themePoints.map(point => point[key]))];
+    const [minX, maxX] = bounds("x");
+    const [minY, maxY] = bounds("y");
+    const visibleSet = new Set(visible);
+    for (const point of points) {
+      point.mark.hidden = !visibleSet.has(point);
+      if (!point.mark.hidden) {
+        point.mark.style.left = position(point.x, minX, maxX) + "%";
+        point.mark.style.bottom = position(point.y, minY, maxY) + "%";
+      }
+    }
+    pickArticle.replaceChildren(...visible.map(point =>
+      option(point.article_number + " · " + point.title, point.article_number)));
+    pickArticle.disabled = !visible.length;
+    if (visible.length) select(visible[0]);
+    else detail.textContent = "選択した期間に表示できるKBがありません。";
+  }
+  pickTheme.addEventListener("change", filter);
+  pickPeriod.addEventListener("change", filter);
+  pickArticle.addEventListener("change", () => select(points.find(point => point.article_number === pickArticle.value)));
+  filter();
+  section.append(filters, element("p", "色はテーマ · 大きな点は直近4週に更新されたKB", "meta"), plot, detail);
+  return section;
+}
+
+async function insightsScreen(root, signal) {
+  lastHome = "#insights";
+  const heading = panel("KBの傾向分析");
+  heading.append(link("検索・ダッシュボードへ", "#overview"));
+  root.append(heading);
+  const data = await api("insights", signal);
+  if (signal.aborted) return;
+  root.append(productInsights(data), returnInsights(data));
+  if (data.semantic.status === "ready") {
+    root.append(productThemeInsights(data.semantic), semanticMap(data.semantic));
+  } else {
+    const section = panel("製品 × テーマとKBの意味的な地図");
+    const labels = {
+      unavailable: "意味検索の集計を利用できません。",
+      insufficient: "傾向を表示するための索引済みKBが不足しています。",
+      limit: "意味検索の集計対象が上限を超えています。",
+    };
+    section.append(element("p", labels[data.semantic.status] || "テーマ情報を表示できません。"));
+    root.append(section);
+  }
 }
 
 function formatTime(value) {
@@ -1515,6 +1708,7 @@ async function render() {
   root.setAttribute("aria-busy", "true");
   try {
     if (screen === "article") await articleScreen(root, new URLSearchParams(query));
+    else if (screen === "insights") await insightsScreen(root, workspaceLifetime.signal);
     else if (screen === "attention") {
       lastHome = location.hash;
       await attentionScreen(root, new URLSearchParams(query), workspaceLifetime.signal);

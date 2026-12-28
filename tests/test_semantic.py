@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from vki import __main__ as cli
 from vki.importer import scan
+from vki.insights import product_and_return_insights
 from vki.search import search
 from vki.semantic import encoder, index_pending, watch_index
 from vki.trends import topic_trends
@@ -78,6 +79,31 @@ class SemanticSearchTest(unittest.TestCase):
         self.assertEqual((trend["before"], trend["after"]), (2, 8))
         self.assertEqual(sum(trend["weeks"]), 10)
         self.assertTrue(all("certificate" in row["title"] for row in trend["examples"]))
+        insights = topic_trends(self.db, today, include_insights=True)
+        self.assertEqual(len(insights["topics"]), 2)
+        matrix_row = insights["matrix"][0]
+        self.assertEqual(matrix_row["name"], "Example")
+        self.assertIn([2, 8], matrix_row["counts"])
+        self.assertEqual(len(insights["map"]), 22)
+        self.assertNotIn("300", {point["article_number"] for point in insights["map"]})
+
+    def test_product_insights_and_return_use_source_update_dates(self):
+        self.add_article("400", "Storage Manager", "2022-06-21", "Older article", "Old text",
+                         fetched="2026-06-25T10:00:00Z")
+        self.add_article("401", "Storage Manager", "2020-05-21", "Old backfill", "Older source update",
+                         fetched="2026-06-25T10:00:00Z")
+        scan(self.db, self.incoming, None)
+        self.add_article("400", "Storage Manager", "2026-06-21", "Revised article", "New text",
+                         fetched="2026-06-26T10:00:00Z")
+        scan(self.db, self.incoming, None)
+        insights = product_and_return_insights(self.db, date(2026, 7, 1))
+        self.assertEqual(len(insights["weeks"]), 13)
+        self.assertEqual(len(insights["products"]), 1)
+        counts = insights["products"][0]["counts"]
+        self.assertEqual((sum(counts), counts[-2]), (1, 1))
+        self.assertEqual([item["article_number"] for item in insights["returns"]], ["400"])
+        self.assertEqual(insights["returns"][0]["previous_day"], "2022-06-21")
+
 
     def test_filters_and_current_version_apply_to_both_search_channels(self):
         model = FixtureEncoder()

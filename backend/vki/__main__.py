@@ -302,7 +302,7 @@ class HealthHandler(BaseHTTPRequestHandler):
                     code, body = 400, b'{"error":"invalid_parameters"}'
                 except sqlite3.Error:
                     code, body = 503, b'{"error":"unavailable"}'
-        elif path in {"/api/v1/search", "/api/v1/overview", "/api/v1/inventory", "/api/v1/recapture", "/api/v1/attention", "/api/v1/trends"} or article_path:
+        elif path in {"/api/v1/search", "/api/v1/overview", "/api/v1/inventory", "/api/v1/recapture", "/api/v1/attention", "/api/v1/trends", "/api/v1/insights"} or article_path:
             try:
                 values = parse_qs(route.query, max_num_fields=128 if path == "/api/v1/search" else 16)
                 params = {key: entries[-1] for key, entries in values.items()}
@@ -310,10 +310,11 @@ class HealthHandler(BaseHTTPRequestHandler):
                     params["product"] = values["product"]
                 if path == "/api/v1/search":
                     result = search_response(params)
-                elif path == "/api/v1/trends":
+                elif path in {"/api/v1/trends", "/api/v1/insights"}:
                     with TRENDS_LOCK:
                         result = cached_trends(int(time.monotonic() // 300),
-                                               datetime.now(timezone.utc).date(), connect)
+                                               datetime.now(timezone.utc).date(), connect,
+                                               include_insights=path.endswith("/insights"))
                 elif path == "/api/v1/attention":
                     cache_key = (SEARCH_RUNTIME.generation(DB), "attention", tuple(sorted(params.items())))
                     result = SEARCH_RUNTIME.lookup(cache_key)

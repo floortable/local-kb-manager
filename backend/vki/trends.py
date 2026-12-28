@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from threading import Lock
 
+from .insights import product_and_return_insights
 from .search import KB_UPDATE_DAY
 from .semantic import EMBEDDING_REVISION, SOURCE_KIND, SOURCE_REVISION
 
@@ -11,15 +12,19 @@ TRENDS_LOCK = Lock()
 MAX_ARTICLES = 12000
 
 
-@lru_cache(maxsize=1)
-def cached_trends(cache_window, today, connect):
+@lru_cache(maxsize=2)
+def cached_trends(cache_window, today, connect, include_insights=False):
     from contextlib import closing
 
     with closing(connect(read_only=True)) as db:
-        return topic_trends(db, today)
+        db.execute("BEGIN")
+        semantic = topic_trends(db, today, include_insights)
+        if not include_insights:
+            return semantic
+        return {**product_and_return_insights(db, today), "semantic": semantic}
 
 
-def topic_trends(db, today=None):
+def topic_trends(db, today=None, include_insights=False):
     try:
         import numpy as np
     except ImportError:
@@ -29,7 +34,7 @@ def topic_trends(db, today=None):
     start, middle = (today - timedelta(days=days) for days in (56, 28))
     records = db.execute(f"""
         SELECT a.article_number, v.title, v.public_id, {KB_UPDATE_DAY} AS update_day,
-               p.vector
+               p.vector, v.id
         FROM articles a JOIN article_versions v ON v.id=a.current_version_id
         JOIN fetch_events f ON f.id=a.current_fetch_id
         LEFT JOIN search_documents d ON d.version_id=v.id AND d.source_kind=?
@@ -70,12 +75,17 @@ def topic_trends(db, today=None):
 
     scores = vectors @ centers.T
     memberships = scores.argmax(axis=1)
+    topics = []
     for index in range(size):
         members = (memberships == index) & (scores[:, index] >= .78)
         before = int((members & previous).sum())
         after = int((members & ~previous).sum())
         share_before = before / max(1, coverage[0])
         share_after = after / max(1, coverage[1])
+        if include_insights and before + after >= 5:
+            matching = np.flatnonzero(members)
+            representative = matching[scores[matching, index].argmax()]
+            topics.append((index, matching, indexed[representative][1]))
         if after < 5 or after - before < 3 or share_after <= share_before:
             continue
         recent = np.flatnonzero(members & ~previous)
@@ -93,4 +103,42 @@ def topic_trends(db, today=None):
     result["items"].sort(key=lambda item: (item["after"] - item["before"],
                                           item["share_after"] - item["share_before"]), reverse=True)
     result["items"] = result["items"][:6]
+    if include_insights:
+        result.update(semantic_insights(db, np, indexed, vectors, centers, topics, previous))
     return result
+
+
+def semantic_insights(db, np, indexed, vectors, centers, topics, previous):
+    topics = sorted(topics, key=lambda topic: -len(topic[1]))[:8]
+    if not topics:
+        return {"matrix": [], "map": []}
+    assignments = {indexed[row][5]: (topic, bool(previous[row]))
+                   for topic, rows, _ in topics for row in rows}
+    products = {}
+    version_ids = list(assignments)
+    for offset in range(0, len(version_ids), 500):
+        batch = version_ids[offset:offset + 500]
+        placeholders = ",".join("?" for _ in batch)
+        for version, product in db.execute(f"""
+            SELECT version_id, product_name FROM article_products
+            WHERE origin='official' AND version_id IN ({placeholders})
+        """, batch):
+            topic, older = assignments[version]
+            periods = products.setdefault(product, {}).setdefault(topic, [0, 0])
+            periods[0 if older else 1] += 1
+    ranked = sorted(products, key=lambda name: (-sum(sum(pair) for pair in products[name].values()), name))
+    matrix = [{"name": name, "counts": [products[name].get(topic, [0, 0]) for topic, _, _ in topics]}
+              for name in ranked[:8]]
+
+    mean = centers.mean(axis=0)
+    _, _, axes = np.linalg.svd(centers - mean, full_matrices=False)
+    points = []
+    for topic_index, (topic, members, _) in enumerate(topics):
+        rng = np.random.default_rng(topic)
+        sample = np.sort(rng.choice(members, size=min(40, len(members)), replace=False))
+        coordinates = (vectors[sample] - mean) @ axes[:2].T
+        for row, (x, y) in zip(sample, coordinates):
+            number, title, version, day = indexed[row][:4]
+            points.append({"article_number": number, "title": title, "version_id": version,
+                           "day": day, "topic": topic_index, "x": round(float(x), 5), "y": round(float(y), 5)})
+    return {"topics": [title for _, _, title in topics], "matrix": matrix, "map": points}
