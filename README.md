@@ -222,6 +222,20 @@ docker compose -f compose.yaml -f compose.semantic.yaml -f compose.semantic-ca.y
 
 プロキシが必要な場合は、実行前に `HTTPS_PROXY` と `HTTP_PROXY` をエクスポートしてください。プロキシが不要な場合は、2つの `--build-arg` を省略できます。CA バンドルは BuildKit がダウンロード時に一時的にマウントし、完成イメージには含まれません。標準の CA でビルドできる場合は、通常の起動手順を使えます。
 
+証明書エラーが続く場合や CA バンドルを更新した直後は、上の `build` に `--no-cache` を追加し、`docker compose` の直後に `--progress plain` を付けて再実行してください。CA バンドルを読み込むと、モデルの取得前に `Using the supplied build CA bundle (SSL_CERT_FILE).` と表示されます。ファイルが空またはマウントされていない場合は、その時点でビルドが停止します。
+
+ログで CA バンドルの使用を確認できても TLS エラーが出る場合は、同じプロキシ設定と CA バンドルで、Ubuntu ホストから実際の取得先を確認してください。次のコマンドはリダイレクトをたどり、レスポンスのヘッダーだけを取得します。
+
+```sh
+model_url='https://huggingface.co/intfloat/multilingual-e5-small/resolve/614241f622f53c4eeff9890bdc4f31cfecc418b3'
+for file in tokenizer.json onnx/model.onnx; do
+  curl --head --location --silent --show-error --output /dev/null \
+    --cacert "$VKI_BUILD_CA_BUNDLE" "$model_url/$file"
+done
+```
+
+ここでも証明書検証に失敗する場合は、対象の通信に必要な CA がバンドルに含まれているか確認してください。
+
 ## Ubuntuで取り込み済みJSONをアーカイブ
 
 既定の入力マウントは読み取り専用です。追加のComposeファイル `compose.archive.yaml` を読み込むと、Importerに `--archive` が渡り、入力マウントが書き込み可能になります。このファイルはリポジトリに含まれています。`Archive` は入力ディレクトリ配下の同じファイルシステム上に作ります。

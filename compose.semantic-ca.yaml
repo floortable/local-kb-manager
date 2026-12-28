@@ -4,6 +4,8 @@ secrets:
 
 x-build-ca: &build-ca
   build:
+    args:
+      VKI_REQUIRE_BUILD_CA: "1"
     secrets:
       - build_ca_bundle
 
