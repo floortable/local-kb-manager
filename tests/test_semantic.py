@@ -9,7 +9,7 @@ from unittest.mock import patch
 from vki import __main__ as cli
 from vki.importer import scan
 from vki.search import search
-from vki.semantic import encoder, index_pending
+from vki.semantic import encoder, index_pending, watch_index
 
 
 class FixtureEncoder:
@@ -92,6 +92,16 @@ class SemanticSearchTest(unittest.TestCase):
                 self.assertEqual(articles, expected)
         with patch("vki.search.similarity_function", return_value=lambda _: 0.81):
             self.assertEqual(search(self.db, "unrelated question", mode="hybrid")["total_items"], 0)
+
+    def test_index_worker_indexes_existing_articles_before_waiting(self):
+        with patch("vki.semantic.encoder", return_value=FixtureEncoder()), \
+                patch("vki.semantic.time.sleep", side_effect=InterruptedError):
+            with self.assertRaises(InterruptedError):
+                watch_index(self.db)
+
+        with patch("vki.search.similarity_function", return_value=lambda _: 0.0):
+            result = search(self.db, "certificate", mode="hybrid")
+        self.assertEqual(result["semantic_status"], "active")
 
     def test_hybrid_falls_back_to_keywords_before_indexing(self):
         result = search(self.db, "certificate", mode="hybrid")

@@ -131,7 +131,7 @@ def watch_index(db):
         raise RuntimeError("VKI_EMBEDDING_MODEL_DIR is required")
     while True:
         try:
-            indexed = index_pending(db)
+            indexed = index_pending(db, model)
             if indexed:
                 logging.info("Processed %d KB versions for semantic search.", indexed)
                 continue
