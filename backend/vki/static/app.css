@@ -29,7 +29,7 @@ a:hover { color: var(--accent-dark); }
 .metric strong { display: block; font-size: clamp(1.55rem, 3vw, 2.1rem); line-height: 1.25; font-variant-numeric: tabular-nums; }
 .metric .meta { font-size: .79rem; }
 .home-metrics { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-.home-metrics .metric:nth-child(2) { background: #edf2ff; border-color: #dbe5ff; }
+.metric-chrome-pending { background: #edf2ff; border-color: #dbe5ff; }
 .meta { color: var(--muted); overflow-wrap: anywhere; }
 .scan-time { margin: .5rem .15rem 1.1rem; font-size: .82rem; text-align: right; }
 .pace-header { display: flex; justify-content: space-between; align-items: center; gap: .7rem; flex-wrap: wrap; }
@@ -356,6 +356,8 @@ header { background: #141b2d; }
     border-color: var(--border);
   }
   button, .download-button, .download-button:hover { color: #141b2d; }
+  .metric-chrome-pending { background: #303958; border-color: #4c5883; }
+  .source-metrics .metric { background: var(--surface); }
   pre.diff { background: #27364c; }
   .error { color: #fda4af; }
   .kb-id { background: #303958; color: #d6dcff; }

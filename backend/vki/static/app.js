@@ -162,7 +162,10 @@ function homeContents(root, {metrics, recent, products, import_issues: issues, s
     const card = element("div", null, "metric");
     card.append(element("span", label, "metric-label"));
     card.append(element("strong", metrics[key]?.toLocaleString("ja-JP") ?? "確認不可"));
-    if (key === "chrome_pending") card.append(element("span", "取得・再取得待ち", "meta"));
+    if (key === "chrome_pending") {
+      card.classList.add("metric-chrome-pending");
+      card.append(element("span", "取得・再取得待ち", "meta"));
+    }
     if (key === "files_with_errors" && issues.length) {
       card.classList.add("metric-alert");
       const open = element("button", "要対応の一覧へ", "text-button");
