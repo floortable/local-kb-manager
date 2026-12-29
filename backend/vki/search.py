@@ -149,7 +149,7 @@ def search(db, q="", mode="auto", product="", fetched_from="", fetched_to="",
         raise ValueError("Unknown mode")
     if prefix not in {"0", "1"}:
         raise ValueError("Invalid prefix option")
-    use_prefix = prefix == "1" and bool(q) and not q[-1].isspace()
+    use_prefix = prefix == "1" and bool(q) and not q[-1].isspace() and not q.endswith('"')
     product_values = product if isinstance(product, list) else [product]
     if len(product_values) > 100 or any(len(value) > 512 or "\0" in value
                                        for value in (q, filename, *product_values)):
@@ -158,7 +158,18 @@ def search(db, q="", mode="auto", product="", fetched_from="", fetched_to="",
     if not 1 <= page <= 10000 or not 1 <= limit <= 100:
         raise ValueError("Invalid pagination")
     q = q.strip()
-    kb = re.fullmatch(r"(?:KB\s*)?([0-9]{1,32})", q, re.IGNORECASE)
+    phrases = []
+    if mode != "kb_id":
+        def extract_phrase(match):
+            if not match[1].strip():
+                return match[0]
+            phrases.append(match[1])
+            return " "
+
+        q = re.sub(r'"([^"]*)"', extract_phrase, q).strip()
+        if phrases and not q:
+            mode = "fulltext"
+    kb = None if phrases else re.fullmatch(r"(?:KB\s*)?([0-9]{1,32})", q, re.IGNORECASE)
     semantic_status = None
     similarity = None
     if mode == "hybrid":
@@ -205,6 +216,9 @@ def search(db, q="", mode="auto", product="", fetched_from="", fetched_to="",
         else:
             where.append("(instr(lower(v.title), lower(?)) OR instr(lower(v.body_text), lower(?)))")
             args.extend((q, q))
+    for phrase in phrases:
+        where.append("(instr(lower(v.title), lower(?)) OR instr(lower(v.body_text), lower(?)))")
+        args.extend((phrase, phrase))
     if isinstance(product, list):
         products = list(dict.fromkeys(value.strip() for value in product if value.strip()))
         if products:
@@ -324,6 +338,8 @@ def search(db, q="", mode="auto", product="", fetched_from="", fetched_to="",
     page = min(page, max(1, total_pages))
     select_args = ()
     body_hit, title_hit, literal_body = "NULL", "NULL", "NULL"
+    if phrases:
+        literal_body = "v.body_text"
     semantic_excerpt = "NULL"
     assist_hit = "1" if assist_only else "0"
     if joins and mode == "fulltext" and not assist_only:
@@ -380,7 +396,15 @@ def search(db, q="", mode="auto", product="", fetched_from="", fetched_to="",
         if mode == "hybrid":
             excerpt, title_excerpt = hybrid_excerpts.get(item["article_number"], (None, None))
         literal_text = item.pop("literal_body")
-        if literal_text is not None:
+        if phrases:
+            if not excerpt:
+                excerpt = next((hit for phrase in phrases
+                                if (hit := short_literal_excerpt(literal_text or "", phrase, start, end))), None)
+            if not title_excerpt:
+                title_excerpt = re.sub("|".join(map(re.escape, phrases)),
+                                       lambda match: start + match[0] + end,
+                                       item["title"], flags=re.IGNORECASE)
+        elif literal_text is not None:
             excerpt = short_literal_excerpt(literal_text, q, start, end)
             title_excerpt = re.sub(re.escape(q), lambda match: start + match[0] + end,
                                    item["title"], flags=re.IGNORECASE)

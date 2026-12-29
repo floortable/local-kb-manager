@@ -161,6 +161,29 @@ class SemanticSearchTest(unittest.TestCase):
             result = search(self.db, "certificate", mode="hybrid")
         self.assertEqual(result["semantic_status"], "active")
 
+    def test_quoted_phrases_are_required_in_source_text(self):
+        for mode in ("auto", "fulltext", "substring", "hybrid"):
+            for query, expected in (
+                ('"NETWORK connectivity"', ["101"]),
+                ('"migration to" "VLAN configuration"', ["101"]),
+                ('"network connectivity" migration', ["101"]),
+                ('"network connectivity" certificate', []),
+                ('"network  connectivity"', []),
+                ('"network migration"', []),
+            ):
+                with self.subTest(mode=mode, query=query):
+                    result = search(self.db, query, mode=mode)
+                    self.assertEqual([item["article_number"] for item in result["items"]], expected)
+
+    def test_hybrid_filters_semantic_candidates_by_quoted_phrase(self):
+        index_pending(self.db, FixtureEncoder())
+        with patch("vki.search.similarity_function", return_value=lambda _: 0.95) as similarity:
+            result = search(self.db, '"network connectivity" connection loss', mode="hybrid")
+        similarity.assert_called_once_with("connection loss")
+        self.assertEqual(result["semantic_status"], "active")
+        self.assertEqual([item["article_number"] for item in result["items"]], ["101"])
+        self.assertIn("semantic_excerpt", result["items"][0])
+
     def test_hybrid_falls_back_to_keywords_before_indexing(self):
         result = search(self.db, "certificate", mode="hybrid")
         self.assertEqual(result["semantic_status"], "unavailable")
